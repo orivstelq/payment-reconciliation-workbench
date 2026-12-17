@@ -32,7 +32,7 @@ A recognized payout failure or reversal is linked by processor account, currency
 
 ## Known limitations
 
-- Opening and closing booked balances are checked for supported full camt.053 statements. CSV controls and cross-statement continuity remain unavailable. Settlement cutoffs and holiday retrieval are outside the calendar model. Close verification does not certify external report coverage.
+- [Statement continuity](formats.md#statement-continuity) compares booked balances for supported adjacent camt.053 statements. It creates no findings, allocations, approvals or close requirements. CSV balance controls remain unavailable. Settlement cutoffs and holiday retrieval are outside the calendar model. Close verification does not certify external report coverage.
 - Fee schedules cover the normalized categories and amount bases described above. Tiered schedules and dedicated payment lifecycle progression remain unavailable. FX reconciliation is outside the supported automatic scope.
 - Exception history includes investigation notes and immutable run findings. There is no complete projection-rebuild tool, supersession workflow for source corrections, or approval threshold configuration.
 - Replay compares baseline and alternative decisions at a shared cutoff. It counts all changed evidence and includes the first 2,000 differences in the JSON report. A complete historical workspace projection and cross-period restatement remain outside the replay interface.

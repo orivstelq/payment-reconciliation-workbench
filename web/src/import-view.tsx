@@ -1,3 +1,4 @@
+import { StatementContinuity } from './statement-continuity';
 import { useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, FileText, UploadCloud, X } from 'lucide-react';
@@ -139,6 +140,7 @@ export function ImportView({ user }: { user: User }) {
       <Table data={report?.BalanceChecks?.map(check => ({ ...check, id: check.Statement })) ?? []} columns={balanceColumns} caption="Statement balance checks" /></section>}
     {report && report.Diagnostics.length > 0 && <section className="panel"><div className="panel-heading"><h2>Row diagnostics</h2></div>
       <Table data={report.Diagnostics.map((item, index) => ({ ...item, id: index + 1 }))} columns={[{ key: 'Row', title: 'Row' }, { key: 'Code', title: 'Code', mono: true }, { key: 'Message', title: 'Finding' }]} caption="Import row diagnostics" /></section>}
+    <StatementContinuity accounts={accountList.data?.Items ?? []} />
     <section className="panel"><div className="panel-heading"><div><h2>Import history</h2><p>Confirmed uploads and their file digests</p></div></div>
       {history.isPending ? <Busy /> : history.error ? <ErrorLine error={history.error} /> : history.data?.Items.length
         ? <Table data={history.data.Items} columns={[{ key: 'id', title: 'Batch', render: row => '#' + row.id }, { key: 'account', title: 'Account' }, { key: 'format', title: 'Format' }, { key: 'digest', title: 'SHA-256', render: row => <span title={String(row.digest)}>{String(row.digest).slice(0, 16)}…</span>, mono: true }, { key: 'created_at', title: 'Imported (UTC)', render: row => String(row.created_at).slice(0, 16).replace('T', ' ') }]} caption="Import history" />

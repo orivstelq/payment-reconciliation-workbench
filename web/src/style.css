@@ -263,3 +263,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .panel-heading, .panel-body { padding-left: 11px; padding-right: 11px; }
   .panel-heading .button { padding-left: 6px; padding-right: 6px; }
 }
+
+.continuity th { padding-block: 8px; }
+.continuity td { vertical-align: top; }
+.continuity details[open] { width: 280px; white-space: normal; overflow-wrap: anywhere; }
+.continuity p { margin-top: 5px; min-width: 180px; max-width: 300px; white-space: normal; color: var(--muted); }
