@@ -86,3 +86,36 @@ func TestCAMTContinuityMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestCAMTContinuityBookingBeforePeriod(t *testing.T) {
+	const header = `<Document xmlns="` + camtNamespace + `"><BkToCstmrStmt><Stmt>
+		<Id>current</Id><ElctrncSeqNb>2</ElctrncSeqNb>`
+	const period = `<FrToDt><FrDtTm>2026-01-02T00:00:00Z</FrDtTm><ToDtTm>2026-01-03T00:00:00Z</ToDtTm></FrToDt>`
+	const body = `<Acct><Id><IBAN>acct</IBAN></Id></Acct>
+		<Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">10.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-01-02</Dt></Dt></Bal>
+		<Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">11.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-01-03</Dt></Dt></Bal>
+		<Ntry><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+		<BookgDt><Dt>2026-02-01</Dt></BookgDt></Ntry>`
+	const footer = `</Stmt></BkToCstmrStmt></Document>`
+	previous := Statement{AccountID: 1, ImportID: 1,
+		Balance: StatementBalance{Statement: 1, Status: "verified", Currency: "EUR", Closing: "1000"},
+		Source: StatementSource{Statement: 1, ID: "previous", Electronic: "1",
+			From: "2026-01-01T00:00:00Z", To: "2026-01-02T00:00:00Z", OpeningDate: "2026-01-01", ClosingDate: "2026-01-02"}}
+	for _, tc := range []struct{ name, content, want string }{
+		{"in period", period + strings.Replace(body, "2026-02-01", "2026-01-02", 1), "verified"},
+		{"outside period", period + body, "indeterminate"},
+		{"outside period before FrToDt", body + period, "indeterminate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, err := Parse(strings.NewReader(header+tc.content+footer), Profile{Format: "camt053", AccountRef: "acct"}, 10, func(domain.Evidence) error { return nil })
+			if err != nil || report.Accepted != 1 || report.BalanceChecks[0].Status != "verified" || report.BalanceChecks[0].Difference != "0" {
+				t.Fatalf("expected an accepted entry and balanced statement: %+v, %v", report, err)
+			}
+			current := Statement{AccountID: 1, ImportID: 2, Balance: report.BalanceChecks[0], Source: report.StatementSources[0]}
+			got := CheckContinuity([]Statement{previous, current})[1]
+			if got.Current.Source.ID != "current" || got.Status != tc.want || (tc.want == "indeterminate" && (got.Difference != "" || got.Reason == "")) {
+				t.Fatalf("want %s, got %+v", tc.want, got)
+			}
+		})
+	}
+}

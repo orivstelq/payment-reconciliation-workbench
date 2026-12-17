@@ -67,6 +67,10 @@ func (s *StatementSource) read(decoder *xml.Decoder, start xml.StartElement, fie
 // Booking dates can contradict a declared period but cannot establish one.
 func (s *StatementSource) checkBooking(d camtDate) {
 	if s.From == "" || s.To == "" {
+		// A later FrToDt cannot validate an entry we have already streamed.
+		if s.Issue == "" {
+			s.Issue = "The reporting period was incomplete when the booking date was read."
+		}
 		return
 	}
 	if _, err := time.Parse(time.DateOnly, d.Date); err == nil && d.DateTime == "" && d.Date >= s.From[:10] && d.Date <= s.To[:10] {
