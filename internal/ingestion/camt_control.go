@@ -26,14 +26,17 @@ type camtAmount struct {
 }
 
 type camtBalance struct {
-	Type    string     `xml:"Tp>CdOrPrtry>Cd"`
-	SubType string     `xml:"Tp>SubTp>Cd"`
-	Amount  camtAmount `xml:"Amt"`
-	Side    string     `xml:"CdtDbtInd"`
-	Date    camtDate   `xml:"Dt"`
+	Type        string     `xml:"Tp>CdOrPrtry>Cd"`
+	Proprietary string     `xml:"Tp>SubTp>Prtry"`
+	SubType     string     `xml:"Tp>SubTp>Cd"`
+	Amount      camtAmount `xml:"Amt"`
+	Side        string     `xml:"CdtDbtInd"`
+	Date        camtDate   `xml:"Dt"`
 }
 
 type camtControl struct {
+	source           StatementSource
+	periodSeen       bool
 	opening, closing *camtBalance
 	currency         string
 	movement         big.Int
@@ -44,6 +47,9 @@ type camtControl struct {
 func (c *camtControl) add(b camtBalance) {
 	if b.Type != "OPBD" && b.Type != "CLBD" {
 		return
+	}
+	if b.Proprietary != "" {
+		c.source.Issue = "Proprietary booked balance subtype."
 	}
 	if b.SubType != "" {
 		c.partial = true

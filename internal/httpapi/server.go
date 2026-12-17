@@ -102,6 +102,7 @@ func New(store *storage.Store, cfg Config, log *slog.Logger) http.Handler {
 	m.HandleFunc("POST /api/v1/imports/preview", s.protected(s.preview))
 	m.HandleFunc("DELETE /api/v1/imports/preview/{token}", s.protected(s.cancelPreview))
 	m.HandleFunc("POST /api/v1/replay", s.protected(s.replay))
+	m.HandleFunc("GET /api/v1/accounts/{id}/statement-continuity", s.protected(s.statementContinuity))
 	m.HandleFunc("GET /api/v1/overview", s.protected(s.overview))
 	m.HandleFunc("GET /api/v1/periods/{id}/verify", s.protected(s.checkPeriod))
 	m.HandleFunc("GET /api/v1/operations", s.protected(s.operations))
@@ -462,6 +463,22 @@ func positive(raw string) (int64, error) {
 	}
 	return n, nil
 }
+func (s *Server) statementContinuity(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, err := positive(r.PathValue("id"))
+	if err != nil {
+		s.report(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	items, err := s.store.StatementContinuity(ctx, id)
+	if err != nil {
+		s.report(w, err)
+		return
+	}
+	send(w, http.StatusOK, items)
+}
+
 func (s *Server) list(w http.ResponseWriter, r *http.Request, u auth.User) {
 	resource := r.PathValue("resource")
 	if resource == "users" && u.Role != "administrator" {

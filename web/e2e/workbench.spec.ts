@@ -23,7 +23,9 @@ const reports = {
     'j_oc_2,posting_oc_2,receivables,2026-01-16,ch_oc_2,200.00,USD,debit\n' +
     'j_oc_2,offset_oc_2,sales,2026-01-16,,200.00,USD,credit\n',
   bank: `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
-    <Id>bank_fixture_statement</Id><Acct><Id><Othr><Id>northline-bank-fixture</Id></Othr></Id></Acct>
+    <Id>bank_fixture_statement</Id><ElctrncSeqNb>42</ElctrncSeqNb>
+    <FrToDt><FrDtTm>2026-01-06T00:00:00Z</FrDtTm><ToDtTm>2026-01-07T00:00:00Z</ToDtTm></FrToDt>
+    <Acct><Id><Othr><Id>northline-bank-fixture</Id></Othr></Id></Acct>
     <Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="USD">100.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-01-06</Dt></Dt></Bal>
     <Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="USD">171.80</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-01-07</Dt></Dt></Bal>
     <Ntry><Amt Ccy="USD">71.80</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
@@ -101,6 +103,8 @@ async function record(page: Page, source: string, title: string) {
 }
 
 test('real import, match, approval, reversal, replay and close workflow', async ({ page, browser }, info) => {
+  const anonymous = await page.request.get('/api/v1/accounts/1/statement-continuity');
+  expect(anonymous.status()).toBe(401);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Set up your workspace' })).toBeVisible();
   await page.getByLabel('Workspace name').fill('Northline Finance');
@@ -147,6 +151,8 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   await upload(page, 'camt053', 'Operations bank', 'bank.xml', reports.bank);
   await expect(page.getByRole('table', { name: 'Statement balance checks' })).toContainText('Verified');
   await expect(page.getByRole('table', { name: 'Statement balance checks' })).toContainText('171.80 USD');
+  await page.getByLabel('Bank account for continuity').selectOption({ index: 1 });
+  await expect(page.getByRole('table', { name: 'Statement continuity' })).toContainText('Indeterminate');
   await upload(page, 'ledger_csv', 'USD clearing ledger', 'ledger.csv', reports.ledger);
   await page.getByLabel('Source report').setInputFiles({ name: 'ledger-again.csv', mimeType: 'text/csv', buffer: Buffer.from(reports.ledger) });
   await page.getByRole('button', { name: 'Preview import' }).click();
@@ -249,13 +255,34 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   expect(verified.Sequence).toBeGreaterThan(0);
   expect(verified.Hash).toMatch(/^[a-f0-9]{64}$/);
   await nav(page, 'Import workbench');
+  const earlier = reports.bank.replace('bank_fixture_statement', 'prior_statement').replace('>42<', '>41<')
+    .replaceAll('2026-01-06', '2026-01-05').replaceAll('2026-01-07', '2026-01-06')
+    .replace('100.00', '28.20').replace('171.80', '100.00')
+    .replace('deposit_oc_1', 'prior_deposit').replace('settle_oc_1', 'prior_settlement');
+  await upload(page, 'camt053', 'Operations bank', 'earlier.xml', earlier);
+  await page.getByLabel('Bank account for continuity').selectOption({ index: 1 });
+  const continuity = page.getByRole('table', { name: 'Statement continuity' });
+  const connected = continuity.getByRole('row').filter({ hasText: 'bank_fixture_statement' });
+  await expect(connected).toContainText('Verified');
+  await expect(connected).toContainText('prior_statement');
+  await expect(connected.getByRole('cell', { name: '100.00 USD', exact: true })).toHaveCount(2);
+  await connected.getByText('bank_fixture_statement').click();
+  await expect(connected.getByRole('definition').filter({ hasText: '2026-01-06T00:00:00Z' })).toBeVisible();
+  const following = reports.bank.replace('bank_fixture_statement', 'next_statement').replace('>42<', '>43<')
+    .replaceAll('2026-01-07', '2026-01-08').replaceAll('2026-01-06', '2026-01-07')
+    .replace('100.00', '170.80').replace('171.80', '242.60')
+    .replace('deposit_oc_1', 'next_deposit').replace('settle_oc_1', 'next_settlement');
+  await upload(page, 'camt053', 'Operations bank', 'following.xml', following);
+  const mismatch = continuity.getByRole('row').filter({ hasText: 'next_statement' });
+  await expect(mismatch).toContainText('Mismatch');
+  await expect(mismatch).toContainText('−1.00 USD');
   await upload(page, 'bank_csv', 'Operations bank', 'late-bank.csv',
     'transaction_id,reference,posting_date,value_date,amount,currency\nlate_bd_1,unexplained,2026-01-08,2026-01-08,4.00,USD\n');
   await upload(page, 'stripe_balance', 'Northline Stripe', 'late-payout.csv',
     'balance_transaction_id,source_id,reporting_category,currency,gross,fee,net,created_utc\n' +
     'txn_late_status,po_oc_1,payout_failure,USD,71.80,0.00,71.80,2026-02-09\n');
   await nav(page, 'Exception queue');
-  await expect(page.getByRole('button', { name: 'Late arriving evidence' })).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Late arriving evidence' })).toHaveCount(4);
   const repeatDownload = approval.waitForEvent('download');
   await approval.getByRole('link', { name: 'Export evidence bundle' }).click();
   const again = info.outputPath('close-evidence-after-late-import.zip');

@@ -219,6 +219,34 @@ paths:
           content:
             text/csv:
               schema: {type: string}
+  /accounts/{id}/statement-continuity:
+    get:
+      summary: Review booked balance continuity for confirmed camt.053 V08 statements
+      description: >
+        One row per statement for the configured bank account, grouped by currency.
+        Each statement includes ImportID, Digest, AccountID, Balance and Source.
+        An account without eligible imports returns an empty array.
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+      responses:
+        '200':
+          description: Current continuity evidence, independent of close readiness
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [Current, Status, Reason]
+                  properties:
+                    Current: {$ref: '#/components/schemas/Statement'}
+                    Previous: {$ref: '#/components/schemas/Statement'}
+                    Status: {type: string, enum: [verified, mismatch, indeterminate]}
+                    Reason: {type: string}
+                    Difference: {type: string, description: Opening minus previous closing in signed minor units}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {description: Account history exceeds 5000 statements}
   /evidence-bundles/{id}:
     get:
       summary: Download an immutable close evidence bundle by snapshot ID
@@ -353,6 +381,31 @@ components:
               Items: {type: array, items: {type: object}}
               More: {type: boolean}
   schemas:
+    Statement:
+      type: object
+      required: [AccountID, ImportID, Digest, Balance, Source]
+      properties:
+        AccountID: {type: integer, format: int64}
+        ImportID: {type: integer, format: int64}
+        Digest: {type: string}
+        Balance:
+          type: object
+          properties:
+            Statement: {type: integer}
+            Status: {type: string}
+            Currency: {type: string}
+            Opening: {type: string}
+            Closing: {type: string}
+        Source:
+          type: object
+          properties:
+            ID: {type: string}
+            Electronic: {type: string}
+            Legal: {type: string}
+            From: {type: string}
+            To: {type: string}
+            OpeningDate: {type: string}
+            ClosingDate: {type: string}
     Resource:
       enum: [entities, accounts, relationships, rules, fee-schedules, mapping-profiles, imports, events, settlements, runs, matches, exceptions, approvals, journal, periods, audit, users]
     Credentials:
