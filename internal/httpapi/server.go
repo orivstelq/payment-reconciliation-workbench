@@ -104,6 +104,8 @@ func New(store *storage.Store, cfg Config, log *slog.Logger) http.Handler {
 	m.HandleFunc("DELETE /api/v1/imports/preview/{token}", s.protected(s.cancelPreview))
 	m.HandleFunc("POST /api/v1/replay", s.protected(s.replay))
 	m.HandleFunc("GET /api/v1/accounts/{id}/statement-continuity", s.protected(s.statementContinuity))
+	m.HandleFunc("GET /api/v1/assignees", s.protected(s.assignees))
+	m.HandleFunc("GET /api/v1/exceptions/{id}/allocation-options", s.protected(s.allocationOptions))
 	m.HandleFunc("GET /api/v1/overview", s.protected(s.overview))
 	m.HandleFunc("GET /api/v1/periods/{id}/verify", s.protected(s.checkPeriod))
 	m.HandleFunc("GET /api/v1/operations", s.protected(s.operations))
@@ -499,6 +501,48 @@ func (s *Server) statementContinuity(w http.ResponseWriter, r *http.Request, _ a
 		return
 	}
 	send(w, http.StatusOK, items)
+}
+
+func (s *Server) assignees(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if !operator(u) {
+		s.report(w, domain.ErrForbidden)
+		return
+	}
+	rows, err := s.store.Assignees(r.Context())
+	if err != nil {
+		s.report(w, err)
+		return
+	}
+	send(w, 200, rows)
+}
+
+func (s *Server) allocationOptions(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if !operator(u) {
+		s.report(w, domain.ErrForbidden)
+		return
+	}
+	id, err := positive(r.PathValue("id"))
+	q := r.URL.Query()
+	if err != nil || len(q.Get("q")) > 100 {
+		s.report(w, domain.ErrInvalid)
+		return
+	}
+	var after int64
+	if q.Has("after") {
+		after, err = positive(q.Get("after"))
+		if err != nil {
+			s.report(w, err)
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	choices, err := s.store.AllocationOptions(ctx, id, after, q.Get("q"))
+	if err != nil {
+		s.report(w, err)
+		return
+	}
+	send(w, 200, map[string]any{"Items": choices[:min(50, len(choices))], "More": len(choices) > 50})
 }
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request, u auth.User) {

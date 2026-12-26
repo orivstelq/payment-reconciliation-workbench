@@ -84,7 +84,7 @@ jobs:
           sha256sum -c ./*.sha256
           tar -xzf ./*.tar.gz
           cd reconcile-v*-linux-amd64
-          test "$(./reconcile version)" = "1.0.0"
+          test "$(./reconcile version)" = "1.0.1"
           export DATABASE_URL="$WORKBENCH_TEST_DATABASE" RECONCILE_ASSETS="$PWD/web"
           ./reconcile migrate
           ./reconcile doctor

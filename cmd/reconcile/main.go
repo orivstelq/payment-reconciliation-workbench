@@ -27,7 +27,7 @@ import (
 	"github.com/orivstelq/payment-reconciliation-workbench/internal/storage"
 )
 
-var version = "1.0.0"
+var version = "1.0.1"
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))

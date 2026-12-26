@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"slices"
@@ -139,11 +140,7 @@ func validateProposedLegs(ctx context.Context, tx pgx.Tx, relation int64, legs [
   LEFT JOIN evidence e ON e.id=leg."EvidenceID"
   LEFT JOIN LATERAL (SELECT a.side,a.units FROM close_unallocated($1,e.effective,e.effective+interval '1 microsecond') a WHERE a.evidence_id=e.id) available ON true
   WHERE available.units IS NULL OR available.side<>leg."Side" OR sign(available.units)<>sign(leg."Units")
-   OR abs(available.units)<abs(leg."Units"::numeric) OR e.category='bank_fee'
-   OR decision_evidence_closed($1,e.id)
-   OR EXISTS (SELECT 1 FROM relationship r JOIN evidence f ON f.account_id=e.account_id AND f.currency=e.currency
-    AND f.payout=e.payout AND f.payout<>'' AND f.category IN ('payout_failed','payout_reversed') AND NOT f.quarantined
-    WHERE r.id=$1 AND r.kind<>'ledger_activity'))`, relation, legs).Scan(&valid)
+   OR abs(available.units)<abs(leg."Units"::numeric) OR `+excludedAllocation+`)`, relation, legs).Scan(&valid)
 	if err != nil {
 		return err
 	}
@@ -200,4 +197,32 @@ func validateOriginal(ctx context.Context, tx pgx.Tx, kind string, id int64) err
 		return domain.ErrConflict
 	}
 	return nil
+}
+
+// Shared by the evidence picker and the authoritative proposal/approval check.
+// $1 is the relationship, e is the source evidence.
+const excludedAllocation = `e.category='bank_fee'
+   OR decision_evidence_closed($1,e.id)
+   OR EXISTS (SELECT 1 FROM relationship r JOIN evidence f ON f.account_id=e.account_id AND f.currency=e.currency
+    AND f.payout=e.payout AND f.payout<>'' AND f.category IN ('payout_failed','payout_reversed') AND NOT f.quarantined
+    WHERE r.id=$1 AND r.kind<>'ledger_activity')`
+
+func (s *Store) AllocationOptions(ctx context.Context, exception, after int64, search string) ([]json.RawMessage, error) {
+	var relation, anchor int64
+	err := s.DB.QueryRow(ctx, `SELECT x.relationship_id,x.evidence_id FROM exception x
+ JOIN evidence e ON e.id=x.evidence_id JOIN relationship r ON r.id=x.relationship_id AND e.currency=r.currency
+ WHERE x.id=$1 AND x.status IN ('open','investigating') AND NOT journal_evidence_closed(x.relationship_id,e.id)
+ AND x.kind NOT IN ('fee_variance','missing_fee_schedule','fee_calculation_out_of_range')`, exception).Scan(&relation, &anchor)
+	if err != nil {
+		return nil, err
+	}
+	return JSONRows(ctx, s.DB, `SELECT to_jsonb(choice) FROM (
+ SELECT e.id,e.source_id,coalesce(c.reference,e.reference) reference,a.label account,e.currency,e.effective,
+ u.side,u.units::text remaining
+ FROM close_unallocated($1,'-infinity','infinity') u JOIN evidence e ON e.id=u.evidence_id
+ JOIN account a ON a.id=e.account_id LEFT JOIN reference_correction c ON c.evidence_id=e.id
+ WHERE NOT (`+excludedAllocation+`) AND
+ ((e.id=$2 AND $3::bigint=0) OR (e.id<>$2 AND ($3=0 OR e.id<$3)
+ AND ($4::text='' OR concat_ws(' ',e.source_id,coalesce(c.reference,e.reference),a.label,e.id::text) ILIKE '%'||$4||'%')))
+ ORDER BY (e.id=$2) DESC,e.id DESC LIMIT 51) choice`, relation, anchor, after, search)
 }

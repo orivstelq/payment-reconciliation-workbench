@@ -140,6 +140,33 @@ async function signIn(page: Page, person: { username: string; password: string }
   await expect(page.getByRole('heading', { level: 1, name: 'Close overview' })).toBeVisible();
 }
 
+async function verifyTableWidths(page: Page) {
+  const original = page.viewportSize()!;
+  for (const width of [1920, 1440, 1280, 1024, 390, 375]) {
+    await page.setViewportSize({width, height: 920});
+    const result = await page.evaluate(() => {
+      const tables = Array.from(document.querySelectorAll<HTMLElement>('.table-scroll'));
+      return {
+        viewport: document.documentElement.scrollWidth,
+        clipped: tables.some(table => {
+          if (!table.clientWidth) return false;
+          if (table.getBoundingClientRect().right > innerWidth + 1) return true;
+          if (table.scrollWidth > table.clientWidth) {
+            table.scrollLeft = table.scrollWidth;
+            const reachedEnd = table.scrollLeft + table.clientWidth >= table.scrollWidth - 1;
+            table.scrollLeft = 0;
+            if (!reachedEnd) return true;
+          }
+          return Array.from(table.querySelectorAll('td')).some(td => td.scrollWidth > td.clientWidth + 1 && getComputedStyle(td).overflowX === 'hidden');
+        }),
+      };
+    });
+    expect(result).toEqual({viewport:width,clipped:false});
+    await expect(page.locator('th button')).toHaveCount(0);
+  }
+  await page.setViewportSize(original);
+}
+
 async function record(page: Page, source: string, title: string) {
   const directory = process.env.WORKBENCH_SCREENSHOTS;
   if (!directory) return;
@@ -153,6 +180,7 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   expect(anonymous.status()).toBe(401);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Set up your workspace' })).toBeVisible();
+  await record(page, 'setup', 'Payment Reconciliation Workbench');
   await page.getByLabel('Workspace name').fill('Northline Finance');
   await page.getByLabel('Username', { exact: true }).fill(admin.username);
   await page.getByLabel(/^Password/).fill(admin.password);
@@ -236,6 +264,7 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   await expect(page.getByText('−25.00 USD', { exact: true })).toBeVisible();
   await expect(page.getByRole('table', { name: 'Bank allocations' })).toContainText('settle_oc_1');
   await expect(page.getByRole('table', { name: 'Bank allocations' })).toContainText('71.80 USD');
+  await verifyTableWidths(page);
   await record(page, 'settlement-inspector', 'Payment Reconciliation Workbench');
 
   await nav(page, 'Exception queue');
@@ -267,10 +296,20 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   const investigationAudit = await new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(investigationAudit.violations).toEqual([]);
   await page.getByRole('button', { name: 'Add note or assign' }).click();
+  await d.getByLabel('Assignee').selectOption({label:admin.username});
+  await expect(d.getByLabel('Assignee')).not.toContainText(checker.username);
   await d.getByLabel('Investigation note').fill('Processor payout is absent from the imported bank statement.');
   await d.getByRole('button', { name: 'Save investigation' }).click();
   await expect(d).toHaveCount(0);
+  await expect(page.getByRole('table',{name:'exceptions'})).toContainText(admin.username);
+  await verifyTableWidths(page);
   await record(page, 'exception-investigation', 'Payment Reconciliation Workbench');
+  await page.getByRole('button', { name: 'Add note or assign' }).click();
+  await d.getByLabel('Assignee').selectOption('0');
+  await d.getByLabel('Investigation note').fill('Release assignment for independent review.');
+  await d.getByRole('button', { name: 'Save investigation' }).click();
+  await expect(d).toHaveCount(0);
+  await expect(page.getByRole('table',{name:'exceptions'})).not.toContainText(admin.username);
   await page.getByRole('button', { name: 'Propose adjustment' }).click();
   await d.getByLabel('Rationale').fill('Book the approved synthetic cash variance in the internal journal.');
   await d.getByLabel('Amount', { exact: true }).fill('193.90');
@@ -283,6 +322,10 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   const approval = await checkerContext.newPage();
   await signIn(approval, checker);
   const { User: reviewer } = await (await approval.request.get('/api/v1/session')).json();
+  for (const path of ['assignees','exceptions/1/allocation-options']) {
+    expect((await approval.request.get('/api/v1/'+path)).status()).toBe(403);
+    expect((await page.request.get('/api/v1/'+path)).status()).toBe(path === 'assignees' ? 200 : 404);
+  }
   const blocked = await approval.request.post('/api/v1/entities', { headers: { ...headers, 'X-CSRF-Token': reviewer.CSRF }, data: { Label: 'Forbidden' } });
   expect(blocked.status()).toBe(403);
   await nav(approval, 'Approvals');
@@ -377,13 +420,34 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   const ambiguous = exceptions.find(e => e.kind==='ambiguous_candidate' && e.evidence_id===payout.id);
   expect(ambiguous.detail.Ambiguous).toBe(true);
   expect(exceptions.find(e => e.kind==='fee_variance').units).toBe('25');
-  const legs = [{ EvidenceID:payout.id, Side:'left', Units:payout.units }, { EvidenceID:bank.id, Side:'right', Units:bank.units }];
   await nav(page,'Exception queue');
   await page.getByRole('searchbox').fill('po_fee');
   await page.getByRole('button',{name:'Ambiguous candidate'}).click();
   await page.getByRole('button',{name:'Propose manual match'}).click();
   await d.getByLabel('Rationale').fill('Candidate A for review. Confirm the bank trace before any approval.');
-  await d.getByLabel('Allocation legs').fill(legs.map(l=>[l.EvidenceID,l.Side,l.Units].join(',')).join('\n'));
+  await expect(d).toContainText('Remaining 96.55 USD');
+  await d.getByLabel('Find evidence').fill('bank_A');
+  await d.getByLabel('Evidence for leg 2').selectOption(String(bank.id));
+  await expect(d).toContainText('Operations bank');
+  await d.getByRole('button',{name:'Add leg'}).click();
+  await d.getByRole('button',{name:'Remove leg 3'}).click();
+  const input = d.getByLabel('Signed amount 2 (USD)');
+  const propose = d.getByRole('button',{name:'Propose manual match'});
+  for (const invalid of ['-1.00','96.56','96.551','96.54']) {
+    await input.fill(invalid);
+    await expect(propose).toBeDisabled();
+  }
+  await input.fill('96.55');
+  await expect(d).toContainText('Difference 0.00 USD');
+  await expect(propose).toBeEnabled();
+  for (const width of [375,390,1024,1280,1440,1920]) {
+    await page.setViewportSize({width,height:900});
+    expect(await d.evaluate(node=>node.scrollWidth === node.clientWidth)).toBe(true);
+  }
+  await page.setViewportSize({width:1440,height:1000});
+  await record(page, 'manual-allocation', 'Payment Reconciliation Workbench');
+  const legAudit = await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(legAudit.violations).toEqual([]);
   await d.getByRole('button',{name:'Propose manual match'}).click();
   await expect(d).toHaveCount(0);
   const replayDir = process.env.WORKBENCH_RECORDING;
@@ -470,6 +534,7 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   await page.getByRole('searchbox').fill('txn_oc_1');
   await page.getByRole('button', { name: 'txn_oc_1' }).press('Enter');
   await expect(page.getByRole('heading', { name: 'Record details' })).toBeVisible();
+  await verifyTableWidths(page);
   await record(page, 'transactions-mobile', 'Payment Reconciliation Workbench');
   const narrow = await new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(narrow.violations).toEqual([]);

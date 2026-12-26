@@ -1,7 +1,7 @@
 import { StatementContinuity } from './statement-continuity';
 import { useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, FileText, UploadCloud, X } from 'lucide-react';
+import { CheckCircle2, UploadCloud, X } from 'lucide-react';
 import { api, type ConfirmedImport, type Preview, type Row, type StripeControl, type User, options, post, useDetail, useList, get, number, amount, text, label } from './api';
 import { Busy, Dialog, Empty, ErrorLine, Field, isOperator, Pill, Properties, Table, type Column } from './ui';
 
@@ -139,7 +139,7 @@ export function ImportView({ user }: { user: User }) {
   ];
   return <div className="stack">
     {isOperator(user) && <section className="panel">
-      <div className="panel-heading"><div><h2>New import</h2><p>Select a source account and inspect the report before confirming.</p></div><span className="tag"><FileText size={14} /> CSV / XML</span></div>
+      <div className="panel-heading"><h2>New import</h2><span className="tag">CSV / XML</span></div>
       <form className="panel-body form" onSubmit={inspect}>
         <fieldset className="import-fields" disabled={busy || Boolean(preview)}>
         <div className="form-grid">
@@ -194,7 +194,7 @@ export function ImportView({ user }: { user: User }) {
     {report && report.Diagnostics.length > 0 && <section className="panel"><div className="panel-heading"><h2>Row diagnostics</h2></div>
       <Table data={report.Diagnostics.map((item, index) => ({ ...item, id: index + 1 }))} columns={[{ key: 'Row', title: 'Row' }, { key: 'Code', title: 'Code', mono: true }, { key: 'Message', title: 'Finding' }]} caption="Import row diagnostics" /></section>}
     <StatementContinuity accounts={accountList.data?.Items ?? []} />
-    <section className="panel"><div className="panel-heading"><div><h2>Import history</h2><p>Confirmed uploads and their file digests</p></div></div>
+    <section className="panel"><div className="panel-heading"><h2>Import history</h2></div>
       {history.isPending ? <Busy /> : history.error ? <ErrorLine error={history.error} /> : history.data?.Items.length
         ? <Table data={history.data.Items} columns={[{ key: 'id', title: 'Batch', render: row => '#' + row.id }, { key: 'account', title: 'Account' }, { key: 'format', title: 'Format' },
           { key: 'report_controls', title: 'Stripe summaries', render: row => Array.isArray(row.report_controls) && row.report_controls.length

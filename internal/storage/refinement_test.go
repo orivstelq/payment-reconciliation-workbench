@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/orivstelq/payment-reconciliation-workbench/internal/domain"
 )
 
@@ -115,5 +116,62 @@ func TestPostgresJournalCommitRejectsInvalidAmounts(t *testing.T) {
 	var n int
 	if err := s.DB.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM journal)+(SELECT count(*) FROM approval)").Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
+	}
+}
+
+func TestPostgresInvestigationChoices(t *testing.T) {
+	s := openTest(t)
+	_, left, right := createFixture(t, s)
+	executeSQL(t, s, `INSERT INTO app_user(username,password_hash,role,active) VALUES('inactive','unused','operator',false),('reader','unused','viewer',true);
+ INSERT INTO exception(scope_key,relationship_id,evidence_id,kind,severity,detail) VALUES('a',1,1,'missing_in_bank','warning','{}')`)
+	ctx := t.Context()
+	users, err := s.Assignees(ctx)
+	if err != nil || len(users) != 1 || string(users[0]) != `{"id": 1, "username": "operator"}` {
+		t.Fatal(users, err)
+	}
+	for _, id := range []int64{2, 3, 4, 999, 1, -1, 0} {
+		var owner *int64
+		if id != -1 {
+			owner = &id
+		}
+		err := s.Write(ctx, func(tx pgx.Tx) error {
+			return Investigate(ctx, tx, 1, 1, ExceptionChange{Note: "Investigation note", OwnerID: owner})
+		})
+		if id > 1 {
+			if !errors.Is(err, domain.ErrInvalid) {
+				t.Fatal(id, err)
+			}
+			continue
+		}
+		var got int64
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := int64(1)
+		if id == 0 {
+			want = 0
+		}
+		if err := s.DB.QueryRow(ctx, "SELECT coalesce(owner_id,0) FROM exception WHERE id=1").Scan(&got); err != nil || got != want {
+			t.Fatal(id, got, err)
+		}
+	}
+	for _, test := range []struct {
+		q     string
+		after int64
+		want  []int64
+	}{{"", 0, []int64{left, right}}, {"nonexistent", 0, []int64{left}}, {"Bank", 0, []int64{left, right}}, {"", right, nil}} {
+		choices, err := s.AllocationOptions(ctx, 1, test.after, test.q)
+		if err != nil || len(choices) != len(test.want) {
+			t.Fatal(err, len(choices), test)
+		}
+		for i, raw := range choices {
+			var item struct {
+				ID              int64
+				Remaining, Side string
+			}
+			if json.Unmarshal(raw, &item) != nil || item.ID != test.want[i] || item.Remaining != "100" || item.Side != []string{"left", "right"}[i] {
+				t.Fatal(item)
+			}
+		}
 	}
 }

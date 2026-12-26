@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -217,12 +218,27 @@ type ExceptionChange struct {
 	OwnerID *int64
 }
 
+const eligibleAssignee = "active AND role IN ('operator','administrator')"
+
+func (s *Store) Assignees(ctx context.Context) ([]json.RawMessage, error) {
+	return JSONRows(ctx, s.DB, `SELECT jsonb_build_object('id',id,'username',username) FROM app_user WHERE `+eligibleAssignee+` ORDER BY username,id`)
+}
+
 func Investigate(ctx context.Context, tx pgx.Tx, actor, id int64, input ExceptionChange) error {
 	if !rationale(input.Note) {
 		return domain.ErrInvalid
 	}
 	if input.OwnerID != nil && *input.OwnerID < 0 {
 		return domain.ErrInvalid
+	}
+	if input.OwnerID != nil && *input.OwnerID > 0 {
+		var valid bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM app_user WHERE id=$1 AND `+eligibleAssignee+")", *input.OwnerID).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return domain.ErrInvalid
+		}
 	}
 	tag, err := tx.Exec(ctx, `UPDATE exception SET owner_id=CASE WHEN $2::bigint IS NULL THEN owner_id ELSE NULLIF($2,0) END,
   status=CASE WHEN status='open' THEN 'investigating' ELSE status END,updated_at=clock_timestamp() WHERE id=$1`, id, input.OwnerID)

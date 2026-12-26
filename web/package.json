@@ -1,6 +1,6 @@
 {
   "name": "payment-reconciliation-workbench",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.7",
-    "@tanstack/react-table": "8.21.3",
     "lucide-react": "1.89.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

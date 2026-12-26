@@ -1,6 +1,5 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { flexRender, getCoreRowModel, getSortedRowModel, type SortingState, useReactTable } from '@tanstack/react-table';
-import { ArrowDown, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUpRight, CircleAlert, Inbox, LoaderCircle, Search, X } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, CircleAlert, LoaderCircle, Search, X } from 'lucide-react';
 import { type Row, type User, text, label } from './api';
 
 export const isOperator = (user: User) => user.Role === 'administrator' || user.Role === 'operator';
@@ -9,7 +8,7 @@ export const errorMessage = (error: unknown) => error instanceof Error ? error.m
 export function Busy() { return <div className="busy" role="status"><LoaderCircle size={16} /> Loading…</div>; }
 export function ErrorLine({ error }: { error: unknown }) { return error ? <div role="alert" className="notice danger"><CircleAlert size={16} /><span>{errorMessage(error)}</span></div> : null; }
 export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
-  return <div className="empty"><div className="empty-icon"><Inbox size={21} strokeWidth={1.55} /></div><strong>{title}</strong>{children && <p>{children}</p>}{action}</div>;
+  return <div className="empty"><strong>{title}</strong>{children && <p>{children}</p>}{action}</div>;
 }
 export function Pill({ value }: { value: unknown }) {
   const state = String(value ?? '');
@@ -20,21 +19,11 @@ export function Pill({ value }: { value: unknown }) {
 }
 export type Column = { key: string; title: string; render?: (row: Row) => ReactNode; mono?: boolean; wide?: boolean };
 export function Table({ data, columns, select, selected, caption }: { data: Row[]; columns: Column[]; select?: (id: number, trigger: HTMLButtonElement | null) => void; selected?: number | null; caption: string }) {
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const definitions = useMemo(() => columns.map(column => ({
-    id: column.key, accessorFn: (row: Row) => row[column.key], header: column.title,
-  })), [columns]);
-  // TanStack Table's instance manages its sorting state through this hook.
-  const table = useReactTable({ data, columns: definitions, state: { sorting }, onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel() });
-  return <div className="table-scroll"><table><caption className="sr">{caption}</caption>
-    <thead>{table.getHeaderGroups().map(group => <tr key={group.id}>{group.headers.map(header => <th key={header.id}
-      aria-sort={header.column.getIsSorted() === 'asc' ? 'ascending' : header.column.getIsSorted() === 'desc' ? 'descending' : 'none'}>
-      <button type="button" onClick={header.column.getToggleSortingHandler()}>{flexRender(header.column.columnDef.header, header.getContext())}
-        {header.column.getIsSorted() ? <ArrowDown size={12} className={header.column.getIsSorted() === 'asc' ? 'flipped' : ''} /> : <ArrowDownUp size={12} />}</button>
-    </th>)}{select && <th className="arrow"><span className="sr">Open details</span></th>}</tr>)}</thead>
-    <tbody>{table.getRowModel().rows.map(item => {
-      const row = item.original;
+  return <div className="table-scroll" tabIndex={0} role="region" aria-label={caption + ' table scroll area'}>
+    <table><caption className="sr">{caption}</caption>
+    <thead><tr>{columns.map(column => <th key={column.key} scope="col">{column.title}</th>)}
+      {select && <th className="arrow"><span className="sr">Open details</span></th>}</tr></thead>
+    <tbody>{data.map(row => {
       return <tr key={row.id} className={row.id === selected ? 'selected' : ''} onClick={select ? event => select(row.id, event.currentTarget.querySelector('button.row-link')) : undefined}>
         {columns.map((column, index) => <td key={column.key} className={(column.mono ? 'mono' : '') + (column.wide ? ' col-wide' : '')}>
           {index === 0 && select
@@ -68,13 +57,13 @@ export function Field({ title, name, type = 'text', required = true, placeholder
   </label>;
 }
 
-export function Form({ children, label: title, submit }: { children: ReactNode; label: string; submit: (data: FormData) => Promise<unknown> }) {
+export function Form({ children, label: title, submit, disabled = false }: { disabled?: boolean; children: ReactNode; label: string; submit: (data: FormData) => Promise<unknown> }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
   async function handle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || disabled) return;
     setPending(true); setError(null); setSaved(false);
     try { await submit(new FormData(event.currentTarget)); setSaved(true); }
     catch (problem) { setError(problem); }
@@ -84,7 +73,7 @@ export function Form({ children, label: title, submit }: { children: ReactNode; 
     {children}
     <ErrorLine error={error} />
     {saved && <div className="notice success" role="status">Saved.</div>}
-    <div className="form-actions"><button className="button primary" type="submit" disabled={pending}>{pending ? 'Working…' : title}</button></div>
+    <div className="form-actions"><button className="button primary" type="submit" disabled={pending || disabled}>{pending ? 'Working…' : title}</button></div>
   </form>;
 }
 

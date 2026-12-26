@@ -1,7 +1,8 @@
+import { Assignee, AllocationForm } from './allocation';
 import { currencies } from './money';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, CheckCircle2, CircleAlert, Clock3, Download, FileCheck2, Landmark, ListChecks, Play, Plus, Radio, Scale, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, Download, Play, Plus, ShieldCheck, X } from 'lucide-react';
 import { amount, api, date, get, label, nested, number, type EvidenceOutcome, type Listing, type OverviewData, options, post, type ReplayResult, type Row, rows, text, useDetail, useList, type User, utc } from './api';
 import { Busy, type Column, Dialog, Empty, ErrorLine, Field, Form, isOperator, Pages, Pill, Properties, Table, Toolbar } from './ui';
 
@@ -15,19 +16,19 @@ const currencyOptions = currencies.map(code => ({ value: code, label: code }));
 
 const columns: Record<string, Column[]> = {
   events: [{ key: 'source_id', title: 'Source identifier', mono: true, render: row => row.source_id ? text(row.source_id) : '#' + row.id },
-    { key: 'account', title: 'Account' }, asLabel('category', 'Event type'), ...['Gross','Fee'].map(key => ({ key, title: key, mono: true, render: (row: Row) => amount(nested(row.body)[key], row.currency) })), { key: 'reference', title: 'Reference', mono: true }, { ...unitsColumn, title: 'Net' }, dateColumn('effective', 'Effective date')],
+    { key: 'account', title: 'Account' }, asLabel('category', 'Event type'), ...['Gross','Fee'].map(key => ({ key, title: key, mono: true, render: (row: Row) => amount(nested(row.body)[key], row.currency) })), { ...unitsColumn, title: 'Net' }, { key: 'reference', title: 'Reference', mono: true }, dateColumn('effective', 'Date (UTC)')],
   settlements: [{ key: 'payout', title: 'Payout identifier', mono: true }, { key: 'account', title: 'Processor account' },
-    unitsColumn, { key: 'item_count', title: 'Imported items' }, { key: 'item_total', title: 'Item net', mono: true, render: row => amount(row.item_total, row.currency) }, dateColumn('effective', 'Effective date')],
-  runs: [idColumn, { key: 'relationship', title: 'Relationship' }, stateColumn, { key: 'rule_id', title: 'Rule' }, dateColumn('date_from','From UTC'), dateColumn('date_to','Until UTC'), { key: 'progress', title: 'Progress', render: row => text(row.progress) + '%' },
+    unitsColumn, { key: 'item_count', title: 'Imported items' }, { key: 'item_total', title: 'Item net', mono: true, render: row => amount(row.item_total, row.currency) }, dateColumn('effective', 'Date (UTC)')],
+  runs: [idColumn, { key: 'relationship', title: 'Relationship' }, stateColumn, { key: 'rule_id', title: 'Rule' }, dateColumn('date_from','From (UTC)'), dateColumn('date_to','Until (UTC, exclusive)'), { key: 'progress', title: 'Progress', render: row => text(row.progress) + '%' },
     { key: 'attempt', title: 'Attempt' }, dateColumn('created_at', 'Queued (UTC)', true)],
   matches: [idColumn, { key: 'relationship', title: 'Relationship' }, { key: 'trace', title: 'Matching pass', render: row => label(nested(row.trace).Pass) },
     { key: 'currency', title: 'Currency' }, stateColumn, { key: 'job_id', title: 'Run' }],
   exceptions: [asLabel('kind', 'Finding'), stateColumn, { key: 'severity', title: 'Severity', render: row => <Pill value={row.severity} /> },
-    { key: 'owner', title: 'Owner' }, { ...unitsColumn, title: 'Source net / fee delta' }, { key: 'created_at', title: 'Age', render: row => Math.max(0, Math.floor((Date.now() - Date.parse(String(row.created_at))) / 86400000)) + 'd' }],
+    { key: 'owner', title: 'Owner' }, { ...unitsColumn, title: 'Net / fee delta' }, { key: 'created_at', title: 'Age', render: row => Math.max(0, Math.floor((Date.now() - Date.parse(String(row.created_at))) / 86400000)) + 'd' }],
   approvals: [asLabel('kind', 'Decision'), { key: 'maker_name', title: 'Maker' }, { key: 'checker_name', title: 'Checker' }, stateColumn,
     { key: 'exception_id', title: 'Exception' }, { key: 'rationale', title: 'Maker rationale', wide: true }],
   journal: [idColumn, { key: 'debit', title: 'Debit account' }, { key: 'credit', title: 'Credit account' }, unitsColumn, { key: 'reversal_of', title: 'Reverses' }],
-  periods: [{ key: 'relationship', title: 'Close period' }, dateColumn('date_from', 'Start (UTC)'), dateColumn('date_to', 'End · exclusive'), stateColumn, { key: 'snapshot_id', title: 'Snapshot' }],
+  periods: [{ key: 'relationship', title: 'Close period' }, dateColumn('date_from', 'From (UTC)'), dateColumn('date_to', 'Until (UTC, exclusive)'), stateColumn, { key: 'snapshot_id', title: 'Snapshot' }],
   audit: [idColumn, asLabel('action', 'Action'), { key: 'username', title: 'Actor' }, dateColumn('occurred_at', 'Timestamp (UTC)', true), { key: 'hash', title: 'SHA-256', mono: true, render: row => <span title={text(row.hash)}>{text(row.hash).slice(0, 14)}…</span> }],
   users: [{ key: 'username', title: 'Username' }, asLabel('role', 'Role'), { key: 'active', title: 'Access', render: row => <Pill value={row.active ? 'active' : 'inactive'} /> }, dateColumn('created_at', 'Created')],
 };
@@ -67,10 +68,10 @@ export function Overview({ user }: { user: User }) {
       basis: partition.kind === 'payout_bank' ? entry.Side === 'left' ? 'Expected payout' : 'Bank booked' : label(entry.Side) }));
   }).map((entry, i) => ({ ...entry, id: i + 1 }));
   const metrics = [
-    { title: 'Source evidence', value: Totals.evidence, icon: Landmark, link: 'events', note: 'Imported canonical events' },
-    { title: 'Open exceptions', value: Totals.exceptions, icon: CircleAlert, link: 'exceptions', note: 'Open, investigating or in review' },
-    { title: 'Pending approvals', value: Totals.pending_approvals, icon: ShieldCheck, link: 'approvals', note: 'Awaiting an independent decision' },
-    { title: 'Active runs', value: Totals.active_jobs, icon: Radio, link: 'runs', note: 'Queued or running' },
+    { title: 'Source evidence', value: Totals.evidence, link: 'events', note: 'Imported canonical events' },
+    { title: 'Open exceptions', value: Totals.exceptions, link: 'exceptions', note: 'Open, investigating or in review' },
+    { title: 'Pending approvals', value: Totals.pending_approvals, link: 'approvals', note: 'Awaiting an independent decision' },
+    { title: 'Active runs', value: Totals.active_jobs, link: 'runs', note: 'Queued or running' },
   ];
   return <div className="stack">
     {Totals.imports === 0 && user.Role === 'administrator' && <section className="panel panel-body">
@@ -80,8 +81,8 @@ export function Overview({ user }: { user: User }) {
       <li><a href="#/imports">Preview and confirm each report</a>. Use the optional sample files only in a disposable workspace.</li>
       <li><a href="#/runs">Start the three runs</a> for the same reporting interval, in ledger, payout and bank order.</li></ol>
     </section>}
-    <div className="metrics">{metrics.map(({ title, value, icon: Icon, link, note }) => <a href={'#/' + link} className="metric" key={title}>
-      <div className="metric-label"><Icon size={17} strokeWidth={1.65} />{title}</div><strong>{new Intl.NumberFormat().format(value ?? 0)}</strong><p>{note}</p>
+    <div className="metrics">{metrics.map(({ title, value, link, note }) => <a href={'#/' + link} className="metric" key={title}>
+      <div className="metric-label">{title}</div><strong>{new Intl.NumberFormat().format(value ?? 0)}</strong><p>{note}</p>
     </a>)}</div>
     <section className="panel">
       <div className="panel-heading"><div><h2>Reconciliation coverage</h2><p>Committed allocations per relationship and currency</p></div>
@@ -92,10 +93,10 @@ export function Overview({ user }: { user: User }) {
         { key: 'period', title: 'Latest period', render: row => row.period ? status({ ...row, status: row.period }) : '—' }, dateColumn('last_run', 'Last completed run')]} data={Partitions} caption="Reconciliation partitions" />
         : <Empty title="No account partitions configured" action={user.Role === 'administrator' && <a className="button" href="#/accounts"><Plus size={15} /> Configure accounts</a>}>
           Set up a legal entity, source accounts and the relationships that can be reconciled.</Empty>}
-      <div className="panel-foot"><span className="subtle-dot" /> Net allocated sums active right-side allocation legs within each partition. Signed legs can offset one another.</div>
+      <div className="panel-foot">Net allocated sums active right-side allocation legs within each partition. Signed legs can offset one another.</div>
     </section>
     {balances.length > 0 && <section className="panel">
-      <div className="panel-heading"><div><h2>Signed exposure by run</h2><p>Latest successful run per relationship. End dates are exclusive. Later decisions and imports require a new run.</p></div><a href="#/runs">Runs</a></div>
+      <div className="panel-heading"><div><h2>Signed exposure by run</h2><p>Latest successful run per relationship. End dates are exclusive. Later decisions and imports require a new run.</p></div><a className="button quiet" href="#/runs">All runs <ArrowRight size={15} /></a></div>
       <Table caption="Exposure at run completion" data={balances} columns={[
         { key: 'relationship', title: 'Relationship' }, { key: 'run', title: 'Run' }, { key: 'basis', title: 'Basis' }, asLabel('Sign','Sign'),
         { key: 'SourceUnits', title: 'Source', mono: true, render: row => amount(row.SourceUnits,row.currency) },
@@ -103,15 +104,15 @@ export function Overview({ user }: { user: User }) {
         { key: 'UnresolvedEvidence', title: 'Open rows' }, { key: 'period', title: 'Range (UTC)' }
       ]} /></section>}
     <div className="overview-lower">
-      <section className="panel"><div className="panel-heading"><div><h2>Close readiness</h2><p>Close and review workload</p></div><FileCheck2 size={18} /></div>
-        <div className="readiness"><div><span><CheckCircle2 size={16} /> Closed periods</span><strong>{Totals.closed_periods}</strong></div>
-          <div><span><ListChecks size={16} /> Confirmed imports</span><strong>{Totals.imports}</strong></div>
-          <div><span><Scale size={16} /> Configured source accounts</span><strong>{Totals.accounts}</strong></div></div>
+      <section className="panel"><div className="panel-heading"><h2>Close readiness</h2></div>
+        <div className="readiness"><div><span>Closed periods</span><strong>{Totals.closed_periods}</strong></div>
+          <div><span>Confirmed imports</span><strong>{Totals.imports}</strong></div>
+          <div><span>Configured source accounts</span><strong>{Totals.accounts}</strong></div></div>
         <footer className="panel-foot"><a href="#/periods">Review close periods <ArrowRight size={14} /></a></footer>
       </section>
-      <section className="panel"><div className="panel-heading"><div><h2>Recent decisions</h2><p>Latest workspace audit activity</p></div><Clock3 size={18} /></div>
+      <section className="panel"><div className="panel-heading"><h2>Recent decisions</h2></div>
         {recent.isPending ? <Busy /> : recent.data?.Items.length ? <ul className="activity-list">{recent.data.Items.map(row => <li key={row.id}>
-          <span className="activity-dot" /><div><strong>{label(row.action)}</strong><small>{text(row.username)}</small></div><time>{date(row.occurred_at, true)}</time></li>)}</ul>
+          <div><strong>{label(row.action)}</strong><small>{text(row.username)}</small></div><time>{date(row.occurred_at, true)}</time></li>)}</ul>
           : <Empty title="No recent decisions" />}
         <footer className="panel-foot"><a href="#/audit">Open audit explorer <ArrowRight size={14} /></a></footer>
       </section>
@@ -208,10 +209,10 @@ export function DataView({ resource, user }: { resource: string; user: User }) {
             <select aria-label="Filter by account" value={account} onChange={e => { setAccount(e.target.value); changeFilters(); }}><option value="">All accounts</option>{options(sources.data?.Items).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
             <select aria-label="Filter by currency" value={currency} onChange={e => { setCurrency(e.target.value); changeFilters(); }}><option value="">All currencies</option>{currencyOptions.map(o => <option key={o.value}>{o.value}</option>)}</select>
           </>}
-          {['events','settlements','runs'].includes(resource) && <>
+          {['events','settlements','runs'].includes(resource) && <div className="range-filter">
             <label>From UTC <input type="date" value={from} onChange={e => { setFrom(e.target.value); changeFilters(); }} /></label>
             <label>Until UTC (exclusive) <input type="date" value={to} onChange={e => { setTo(e.target.value); changeFilters(); }} /></label>
-          </>}
+          </div>}
           {['exceptions','runs','matches'].includes(resource) && <ExceptionScope currency={currency} relationship={relationship} change={(code, id) => {
             setCurrency(code); setRelationship(id); changeFilters();
           }} />}
@@ -256,7 +257,7 @@ function SettlementComposition({ row }: { row: Row }) {
     <Properties data={{ 'Payout amount': amount(row.units, row.currency), 'Imported item net': amount(row.item_total, row.currency),
       'Unexplained difference': typeof row.units === 'string' && typeof row.item_total === 'string' ? amount(String(BigInt(row.units) - BigInt(row.item_total)), row.currency) : '—',
       'Imported items': row.item_count }} />
-  </div><MiniTable title="Bank allocations" value={row.bank_allocations} columns={[{ key: 'reference', title: 'Reference' }, dateColumn('effective', 'Posting date'),
+  </div><MiniTable title="Bank allocations" value={row.bank_allocations} columns={[{ key: 'reference', title: 'Reference' }, dateColumn('effective', 'Posted (UTC)'),
     { key: 'units', title: 'Allocated', render: item => amount(item.units, row.currency) }]} /></>;
 }
 
@@ -341,12 +342,12 @@ function Inspector({ resource, row, user, save }: { resource: string; row: Row; 
     {Boolean(row.revision) && <section className="inset"><h3>Bank reference review</h3><Properties data={nested(row.revision)} /><p>Prior allocations must be reversed and closed periods reopened before approval. Run reconciliation again after approval.</p></section>}
     {resource === 'events' && <>
       <MiniTable title="Stage capacity" value={row.capacity} columns={[{key:'label',title:'Relationship'}, ...['allocated','remaining'].map(key => ({key,title:label(key),mono:true,render:(item:Row) => amount(item[key],row.currency)}))]} />
-      <MiniTable title="Allocation history" value={row.history} columns={[idColumn,asLabel('method','Method'),{...unitsColumn,render:item=>amount(item.units,row.currency)},{key:'reversed_at',title:'Reversal sequence'}]} />
+      <MiniTable title="Allocation history" value={row.history} columns={[idColumn,asLabel('method','Method'),{...unitsColumn,render:item=>amount(item.units,row.currency)},{key:'reversed_at',title:'Reversal seq.'}]} />
     </>}
     {resource === 'periods' && checklist && <section className="inset"><h3>Close controls</h3><Properties data={{'Evidence records':checklist.Evidence,'Current covering run':checklist.CurrentRun,'Open exceptions':checklist.Exceptions,'Open import issues':checklist.SourceIssues,'Unreviewed balances':checklist.Unreviewed,'Reviewed balances':checklist.Reviewed,'Pending decisions':checklist.Pending,'Late findings':checklist.Late,'Statements checked':checklist.Statements,'Continuity unavailable':checklist.Unavailable}} /><p>Unavailable continuity includes first statements. A zero statement count means no camt controls were checked. Confirm source coverage separately.</p></section>}
     {resource === 'events' && <MiniTable title="Lifecycle evidence" value={row.related_events}
-      columns={[{ key: 'source_id', title: 'Source identifier' }, asLabel('category', 'Category'), dateColumn('effective', 'Effective date'),
-        { key: 'units', title: 'Amount', render: leg => amount(leg.units, row.currency) }]} />}
+      columns={[{ key: 'source_id', title: 'Source identifier' }, { key: 'units', title: 'Amount', mono:true, render: leg => amount(leg.units, row.currency) },
+        asLabel('category', 'Event type'), dateColumn('effective', 'Date (UTC)')]} />}
     {resource === 'approvals' && <div className="inset"><h3>Proposed decision</h3><p>{text(row.rationale)}</p><MiniTable title="Proposed legs" value={row.proposed_legs} columns={[idColumn,asLabel('side','Side'),{key:'source_id',title:'Source'},unitsColumn]} /><Properties data={details} />{Boolean(row.source) && <><h3>Source evidence</h3><Properties data={nested(row.source)} /></>}</div>}
     {resource === 'journal' && <div className="inset"><h3>Balanced posting</h3><Properties data={{ Debit: row.debit, Credit: row.credit, Amount: amount(row.units, row.currency), Reversal: row.reversal_of }} /></div>}
     <details className="record-properties" open={resource === 'events' || resource === 'audit' || resource === 'runs'}>
@@ -360,7 +361,7 @@ function Inspector({ resource, row, user, save }: { resource: string; row: Row; 
       {resource === 'exceptions' && operators && <><button className="button" onClick={() => setAction('investigate')}>Add note or assign</button>
         {['open', 'investigating'].includes(String(row.status)) && <><button className="button primary" onClick={() => setAction('journal')}>Propose adjustment</button>
         {Boolean(row.revision) && <button className="button" onClick={() => setAction('bank_reference')}>Propose reference correction</button>}
-        {Boolean(row.relationship_id) && <button className="button" onClick={() => setAction('manual_match')}>Propose manual match</button>}</>}</>}
+        {Boolean(row.relationship_id) && Boolean(row.evidence_id) && !['fee_variance','missing_fee_schedule','fee_calculation_out_of_range'].includes(String(row.kind)) && <button className="button" onClick={() => setAction('manual_match')}>Propose manual match</button>}</>}</>}
       {resource === 'approvals' && approver && row.status === 'pending' && row.maker !== user.ID && (!row.required_checker || row.required_checker === user.ID) && <><button className="button primary" onClick={() => setAction('approve')}>Approve</button>
         <button className="button" onClick={() => setAction('reject')}>Reject</button></>}
       {resource === 'journal' && operators && !row.reversal_of && <button className="button" onClick={() => setAction('journal_reversal')}>Request reversal</button>}
@@ -389,6 +390,9 @@ const actions: Record<string, string> = { bank_reference: 'Propose reference cor
 
 function DecisionDialog({ kind, row, close, save }: { kind: string; row: Row; close: () => void; save: (path: string, input: object) => Promise<void> }) {
   const action = actions[kind];
+  if (kind === 'manual_match') return <Dialog title={action} close={close}>
+    <AllocationForm row={row} submit={async input => { await save('approvals', input); close(); }} />
+  </Dialog>;
   return <Dialog title={action} close={close}><Form label={action} submit={async data => {
     const Rationale = get(data, 'Rationale');
     if (kind === 'access') await save('users/' + row.id + '/update', { Role: get(data, 'Role'), Active: get(data, 'Active') === 'active' });
@@ -396,23 +400,15 @@ function DecisionDialog({ kind, row, close, save }: { kind: string; row: Row; cl
     else if (kind === 'approve' || kind === 'reject') await save('approvals/' + row.id + '/decide', { Approve: kind === 'approve', Rationale });
     else if (kind === 'bank_reference') await save('approvals',{Kind:kind,ExceptionID:row.id,OriginalID:nested(row.revision).original_id,Rationale});
     else if (kind === 'journal') await save('approvals', { Kind: kind, ExceptionID: row.id, Rationale, Currency: get(data, 'Currency'), Debit: get(data, 'Debit'), Credit: get(data, 'Credit'), Amount: get(data, 'Amount') });
-    else if (kind === 'manual_match') {
-      const Legs = get(data, 'Legs').split('\n').filter(Boolean).map(line => {
-        const [id, side, units] = line.trim().split(/\s*,\s*/);
-        if (!/^\d+$/.test(id) || !['left', 'right'].includes(side) || !/^-?\d+$/.test(units)) throw new Error('Enter each leg as evidence ID, side, signed minor units.');
-        return { EvidenceID: Number(id), Side: side, Units: units };
-      });
-      await save('approvals', { Kind: kind, ExceptionID: row.id, RelationshipID: row.relationship_id, Rationale, Legs });
-    } else await save('approvals', { Kind: kind, OriginalID: row.id, Rationale });
+    else await save('approvals', { Kind: kind, OriginalID: row.id, Rationale });
     close();
   }}>
     {kind === 'access' ? <><Field title="Role" name="Role" options={roles} value={String(row.role)} /><Field title="Access state" name="Active"
       options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Disabled' }]} value={row.active ? 'active' : 'inactive'} /></>
       : <Field title={kind === 'investigate' ? 'Investigation note' : 'Rationale'} name="Rationale" type="textarea" />}
-    {kind === 'investigate' && <Field title="Assignee user ID" name="OwnerID" type="number" min={0} required={false} note="Leave blank to keep the current owner. Use 0 to clear ownership." />}
+    {kind === 'investigate' && <Assignee owner={row.owner} />}
     {kind === 'journal' && <><div className="form-grid"><Field title="Currency" name="Currency" options={currencyOptions} value={String(row.currency ?? '')} />
       <Field title="Amount" name="Amount" placeholder="12.34" /></div><div className="form-grid"><Field title="Debit account code" name="Debit" /><Field title="Credit account code" name="Credit" /></div></>}
-    {kind === 'manual_match' && <Field title="Allocation legs" name="Legs" type="textarea" placeholder={'21,left,1000\n22,right,1000'} note="Enter one evidence ID, side and signed minor-unit amount per line." />}
   </Form></Dialog>;
 }
 
@@ -421,11 +417,11 @@ const configGroups = [
   { key: 'accounts', title: 'Source accounts', columns: [{ key: 'label', title: 'Account name' }, asLabel('kind', 'Source type'), { key: 'entity', title: 'Legal entity' }] },
   { key: 'relationships', title: 'Relationships', columns: [{ key: 'label', title: 'Relationship' }, asLabel('kind', 'Stage'), { key: 'currency', title: 'Currency' }, { key: 'left_account', title: 'Left account' }, { key: 'right_account', title: 'Right account' }] },
   { key: 'approval-policies', title: 'Approval policies', columns: [idColumn, asLabel('kind','Decision'),{ key:'checker_name',title:'Required approver' },stateColumn] },
-  { key: 'rules', title: 'Rule versions', columns: [idColumn, { key: 'relationship_id', title: 'Relationship' },
+  { key: 'rules', title: 'Rule versions', columns: [idColumn, { key: 'relationship', title: 'Relationship' },
     { key: 'window_days', title: 'Window', render: (row: Row) => `${text(row.window_days)} ${row.business_days ? 'business days' : 'calendar days'}` },
-    { key: 'exact_only', title:'Exact pairs only' }, { key: 'max_pool', title: 'Pool maximum' }, { key: 'max_subset', title: 'Subset maximum' }, { key: 'budget', title: 'Operations' }] },
-  { key: 'fee-schedules', title: 'Fee schedules', columns: [idColumn, { key: 'account_id', title: 'Account' }, asLabel('category', 'Event type'), { key: 'currency', title: 'Currency' }, dateColumn('effective_from', 'Effective from')] },
-  { key: 'mapping-profiles', title: 'Import mappings', columns: [{ key: 'label', title: 'Profile' }, { key: 'account_id', title: 'Account' }, { key: 'options', title: 'Format', render: (row: Row) => text(nested(row.options).Format) }] },
+    { key: 'exact_only', title:'Exact pairs only' }, { key: 'max_pool', title: 'Max candidates' }, { key: 'max_subset', title: 'Max legs' }, { key: 'budget', title: 'Search budget' }] },
+  { key: 'fee-schedules', title: 'Fee schedules', columns: [idColumn, { key: 'account', title: 'Account' }, asLabel('category', 'Event type'), { key: 'currency', title: 'Currency' }, dateColumn('effective_from', 'Effective from (UTC)')] },
+  { key: 'mapping-profiles', title: 'Import mappings', columns: [{ key: 'label', title: 'Profile' }, { key: 'account', title: 'Account' }, { key: 'options', title: 'Format', render: (row: Row) => text(nested(row.options).Format) }] },
 ];
 
 export function ConfigView({ user }: { user: User }) {
@@ -436,7 +432,7 @@ export function ConfigView({ user }: { user: User }) {
   const config = configGroups.find(group => group.key === tab)!;
   return <div className="stack"><nav className="tabs" aria-label="Configuration sections">
     {configGroups.map(item => <button type="button" key={item.key} aria-current={item.key === tab ? 'page' : undefined} onClick={() => setTab(item.key)}>{item.title}</button>)}</nav>
-    <section className="panel"><div className="panel-heading"><h2>{config.title}</h2>{user.Role === 'administrator' &&
+    <section className="panel"><div className="panel-heading config-actions"><h2 className="sr">{config.title}</h2>{user.Role === 'administrator' &&
       <button className="button primary" onClick={() => setDialog(true)}><Plus size={15} /> Add {({ entities: 'entity', accounts: 'account', relationships: 'relationship', rules: 'rule version', 'approval-policies':'approval policy', 'fee-schedules': 'fee schedule', 'mapping-profiles': 'mapping' })[tab]}</button>}</div>
       {list.isPending ? <Busy /> : list.error ? <ErrorLine error={list.error} /> : list.data?.Items.length
         ? <Table data={list.data.Items} columns={config.columns} caption={config.title} /> : <Empty title={'No ' + config.title.toLowerCase() + ' configured'} />}
@@ -569,7 +565,7 @@ export function Operations() {
   if (metrics.error) body = <ErrorLine error={metrics.error} />;
   else if (metrics.data) body = <div className="panel-body"><Properties data={metrics.data} /></div>;
   return <div className="stack">
-    <section className="panel"><div className="panel-heading"><div><h2>Database and job queue</h2><p>Counts from PostgreSQL and current worker job leases</p></div>{metrics.data && <Pill value={metrics.data.database} />}</div>{body}</section>
+    <section className="panel"><div className="panel-heading"><h2>Database and job queue</h2>{metrics.data && <Pill value={metrics.data.database} />}</div>{body}</section>
     <section className="panel"><div className="panel-heading"><h2>Recent failed jobs</h2><a href="#/runs" className="button quiet">All runs <ArrowRight size={15} /></a></div>
       {failed.error ? <ErrorLine error={failed.error} /> : failed.data?.Items.length
         ? <Table data={failed.data.Items} columns={columns.runs} caption="Failed reconciliation runs" /> : <Empty title="No failed jobs" />}</section>
