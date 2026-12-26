@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -63,9 +64,9 @@ func Resolve(ctx context.Context, q Queryer, input RunInput) (domain.Relationshi
 	if err != nil {
 		return rel, rule, err
 	}
-	err = q.QueryRow(ctx, `SELECT id,relationship_id,window_days,max_pool,max_subset,budget,business_days,holidays FROM rule
+	err = q.QueryRow(ctx, `SELECT id,relationship_id,window_days,max_pool,max_subset,budget,business_days,holidays,exact_only FROM rule
  WHERE relationship_id=$1 AND ($2::bigint=0 OR id=$2) ORDER BY id DESC LIMIT 1`, rel.ID, input.RuleID).
-		Scan(&rule.ID, &rule.RelationshipID, &rule.WindowDays, &rule.MaxPool, &rule.MaxSubset, &rule.Budget, &rule.BusinessDays, &rule.Holidays)
+		Scan(&rule.ID, &rule.RelationshipID, &rule.WindowDays, &rule.MaxPool, &rule.MaxSubset, &rule.Budget, &rule.BusinessDays, &rule.Holidays, &rule.ExactOnly)
 	if err == nil && input.Alternative != nil {
 		alt := *input.Alternative
 		if !alt.Valid() {
@@ -148,6 +149,25 @@ func snapshot(ctx context.Context, q Queryer, input RunInput, rel domain.Relatio
 	expand := reconciliation.SearchWindow(rule)
 	from := input.From.UTC().Truncate(24 * time.Hour).Add(-expand)
 	to := input.To.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour).Add(24*time.Hour + expand)
+	// A quarantined export cannot silently leave the earlier remittance
+	// eligible for automatic settlement. Refuse the affected search at its cutoff.
+	if rel.Kind == domain.PayoutBank {
+		var conflict bool
+		err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM exception x JOIN evidence b ON b.id=x.evidence_id
+ JOIN evidence e ON e.account_id=b.account_id AND e.source_namespace=b.source_namespace AND e.source_id=b.source_id
+ WHERE x.kind='conflicting_source_record' AND b.account_id=$1 AND e.currency=$2 AND NOT e.quarantined
+ AND e.effective>=$3 AND e.effective<$4 AND b.audit_seq<=$5 AND e.audit_seq<=$5
+ AND NOT EXISTS(SELECT 1 FROM approval a JOIN proposal p ON p.id=a.proposal_id WHERE p.exception_id=x.id
+ AND a.approved AND a.audit_seq<=$5 AND (p.kind='bank_reference' OR (p.kind='journal' AND EXISTS(
+ SELECT 1 FROM journal j WHERE j.proposal_id=p.id AND NOT EXISTS(SELECT 1 FROM journal v WHERE v.reversal_of=j.id AND v.audit_seq<=$5))))))`,
+			rel.RightID, rel.Currency, from, to, input.Cutoff).Scan(&conflict)
+		if err != nil {
+			return nil, err
+		}
+		if conflict {
+			return nil, fmt.Errorf("%w: unresolved bank export conflict", domain.ErrConflict)
+		}
+	}
 	rows, err := q.Query(ctx, `WITH windowed AS MATERIALIZED (
 	  SELECT id,account_id,payout FROM evidence e
   WHERE e.account_id IN($1,$2) AND e.currency=$3 AND e.audit_seq<=$4
@@ -165,8 +185,10 @@ func snapshot(ctx context.Context, q Queryer, input RunInput, rel domain.Relatio
   WHERE $8<>'ledger_activity' AND f.payout<>'' AND f.audit_seq<=$4 AND NOT f.quarantined AND f.category IN ('payout_failed','payout_reversed')
     AND NOT EXISTS (SELECT 1 FROM windowed w WHERE w.id=f.id)
  )
- SELECT e.id,e.body,e.account_id,e.import_id,e.ingested,e.audit_seq,COALESCE(a.used,0)::bigint
- FROM scope JOIN evidence e USING(id) LEFT JOIN LATERAL (
+ SELECT e.id,CASE WHEN c.reference IS NULL THEN e.body ELSE jsonb_set(e.body,'{Reference}',to_jsonb(c.reference)) END,e.account_id,e.import_id,e.ingested,e.audit_seq,COALESCE(a.used,0)::bigint
+ FROM scope JOIN evidence e USING(id)
+ LEFT JOIN reference_correction c ON c.evidence_id=e.id AND c.audit_seq<=$4
+ LEFT JOIN LATERAL (
    SELECT sum(l.units) used FROM allocation l JOIN match_group m ON m.id=l.match_id
    WHERE l.evidence_id=e.id AND m.audit_seq<=$4 AND l.relationship_id IN(SELECT id FROM relationship WHERE kind=$8)
     AND NOT EXISTS (SELECT 1 FROM match_reversal r WHERE r.match_id=m.id AND r.audit_seq<=$4)
@@ -268,6 +290,9 @@ func (s *Store) Work(ctx context.Context, log *slog.Logger) {
 		if errors.Is(err, domain.ErrConflict) {
 			message = "Evidence, allocation or close state changed after this run was queued. Start a new run."
 		}
+		if errors.Is(err, domain.ErrConflict) && strings.Contains(err.Error(), "unresolved bank export conflict") {
+			message = "Review the conflicting bank export before running this period."
+		}
 		if errors.Is(err, domain.ErrInvalid) {
 			message = "Input exceeds the run scope or the computation limit. Use a smaller date range."
 		}
@@ -339,6 +364,7 @@ func (s *Store) CommitJob(ctx context.Context, job Job, rel domain.Relationship,
      AND ($5<>'ledger_activity' OR category NOT IN ('payout_failed','payout_reversed')))
     OR EXISTS(SELECT 1 FROM match_group g JOIN relationship r ON r.id=g.relationship_id WHERE r.kind=$5 AND (r.left_id IN($1,$2) OR r.right_id IN($1,$2)) AND g.audit_seq>$4)
     OR EXISTS(SELECT 1 FROM match_reversal v JOIN match_group g ON g.id=v.match_id JOIN relationship r ON r.id=g.relationship_id WHERE r.kind=$5 AND (r.left_id IN($1,$2) OR r.right_id IN($1,$2)) AND v.audit_seq>$4)
+    OR EXISTS(SELECT 1 FROM reference_correction c JOIN evidence e ON e.id=c.evidence_id WHERE e.account_id=$2 AND e.currency=$3 AND c.audit_seq>$4)
     OR EXISTS(SELECT 1 FROM fee_schedule WHERE account_id IN ($1,$2) AND currency=$3 AND audit_seq>$4)`,
 			rel.LeftID, rel.RightID, rel.Currency, job.Cutoff, rel.Kind).Scan(&changed)
 		if err != nil {
@@ -371,7 +397,10 @@ func (s *Store) CommitJob(ctx context.Context, job Job, rel domain.Relationship,
 			key := fmt.Sprintf("run:%d:%d:%s", rel.ID, finding.EvidenceID, finding.Kind)
 			_, err := tx.Exec(ctx, `INSERT INTO exception(scope_key,relationship_id,evidence_id,kind,severity,detail)
     VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(scope_key) DO UPDATE SET detail=excluded.detail,severity=excluded.severity,
-    updated_at=clock_timestamp(),status=CASE WHEN exception.status='resolved' THEN 'open' ELSE exception.status END`,
+    updated_at=clock_timestamp(),status=CASE WHEN exception.status='resolved' AND exception.detail=excluded.detail AND EXISTS(
+      SELECT 1 FROM journal j JOIN proposal p ON p.id=j.proposal_id WHERE p.exception_id=exception.id
+      AND j.reversal_of IS NULL AND NOT EXISTS(SELECT 1 FROM journal rev WHERE rev.reversal_of=j.id))
+      THEN 'resolved' WHEN exception.status='resolved' THEN 'open' ELSE exception.status END`,
 				key, rel.ID, finding.EvidenceID, finding.Kind, finding.Severity, finding.Trace)
 			if err != nil {
 				return err

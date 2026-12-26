@@ -19,7 +19,10 @@ func TestPostgresGeneratedThreeStageReconciliation(t *testing.T) {
 	if os.Getenv("WORKBENCH_SCENARIO_TEST") != "1" {
 		t.Skip("set WORKBENCH_SCENARIO_TEST=1 to run the larger fixture")
 	}
-	const days, transactions = 24, 420
+	days, transactions := 24, 420
+	if os.Getenv("WORKBENCH_LARGE_SCENARIO") == "1" {
+		days = 40
+	}
 	directory := filepath.Join(t.TempDir(), "fixture")
 	if err := scenario.Generate(scenario.Options{Seed: 42, Days: days, Transactions: transactions, Directory: directory}); err != nil {
 		t.Fatal(err)
@@ -81,12 +84,15 @@ func TestPostgresGeneratedThreeStageReconciliation(t *testing.T) {
 		if err != nil || closeErr != nil || report.Errors != 0 {
 			t.Fatal(report, err, closeErr)
 		}
+		t.Logf("parsed %s in %s", input.file, time.Since(started))
 		if err := s.Stage(ctx, input.file, 1, input.account, input.format, report, items); err != nil {
 			t.Fatal(err)
 		}
+		confirmStarted := time.Now()
 		if err := s.Write(ctx, func(tx pgx.Tx) error { _, err := Confirm(ctx, tx, 1, input.file); return err }); err != nil {
 			t.Fatal(err)
 		}
+		t.Logf("confirmed %s in %s", input.file, time.Since(confirmStarted))
 		t.Logf("imported %s, %d records in %s", input.file, report.Rows, time.Since(started))
 	}
 
@@ -111,6 +117,30 @@ func TestPostgresGeneratedThreeStageReconciliation(t *testing.T) {
 			t.Fatal(step.name, err)
 		}
 		t.Logf("verified %s in %s", step.name, time.Since(started))
+	}
+	if os.Getenv("WORKBENCH_TIMINGS") == "1" {
+		for range 5 {
+			started := time.Now()
+			if _, err := s.List(ctx, "exceptions", ListOptions{Status: "open", Limit: 50}); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("exception page in %s", time.Since(started))
+			started = time.Now()
+			if _, err := AuditCheck(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("audit chain in %s", time.Since(started))
+			var in RunInput
+			if err := s.DB.QueryRow(ctx, "SELECT relationship_id,rule_id,cutoff,date_from,date_to FROM job WHERE relationship_id=$1", ledgerStage).Scan(&in.RelationshipID, &in.RuleID, &in.Cutoff, &in.From, &in.To); err != nil {
+				t.Fatal(err)
+			}
+			started = time.Now()
+			result, err := s.Simulate(ctx, in)
+			if err != nil || len(result.Matches) != expected.Captures-expected.LedgerGaps+days*(transactions/53) {
+				t.Fatal(err, len(result.Matches))
+			}
+			t.Logf("historical ledger replay in %s", time.Since(started))
+		}
 	}
 	assertCount := func(query string, id int64, want int) {
 		t.Helper()

@@ -42,6 +42,13 @@ type Approval struct {
 	AuditSeq   int64
 }
 
+type ApprovalPolicy struct {
+	ID       int64
+	Kind     string
+	Checker  pgtype.Int8
+	AuditSeq int64
+}
+
 type AuditCursor struct {
 	Singleton bool
 	Seq       int64
@@ -56,6 +63,18 @@ type AuditEvent struct {
 	Payload    []byte
 	Previous   []byte
 	Hash       []byte
+}
+
+type BankRevision struct {
+	ExceptionID       int64
+	OriginalID        int64
+	ReplacementID     int64
+	OriginalReference string
+	NewReference      string
+	Effective         pgtype.Timestamptz
+	AccountID         int64
+	Currency          string
+	Units             string
 }
 
 type ClosePeriod struct {
@@ -133,6 +152,18 @@ type FeeSchedule struct {
 	AuditSeq      int64
 }
 
+type HistoricalImportScope struct {
+	ImportID int64
+}
+
+type HistoricalLedgerImbalance struct {
+	AccountID      int64
+	Currency       string
+	Journal        string
+	NetUnits       pgtype.Numeric
+	LastEvidenceID int64
+}
+
 type Idempotency struct {
 	Actor       int64
 	Route       string
@@ -161,6 +192,11 @@ type ImportPreview struct {
 	Report    []byte
 	Rows      []byte
 	ExpiresAt pgtype.Timestamptz
+}
+
+type ImportRepeat struct {
+	ImportID   int64
+	EvidenceID int64
 }
 
 type Job struct {
@@ -238,6 +274,14 @@ type Proposal struct {
 	Details        []byte
 }
 
+type ReferenceCorrection struct {
+	ProposalID    int64
+	AuditSeq      int64
+	EvidenceID    int64
+	ReplacementID pgtype.Int8
+	Reference     string
+}
+
 type Relationship struct {
 	ID       int64
 	EntityID int64
@@ -258,6 +302,7 @@ type Rule struct {
 	CreatedAt      pgtype.Timestamptz
 	BusinessDays   bool
 	Holidays       []string
+	ExactOnly      bool
 }
 
 type RunFinding struct {
@@ -273,4 +318,14 @@ type StageAllocationGuard struct {
 	Kind       string
 	EvidenceID int64
 	Revision   int64
+}
+
+type StripeReportControl struct {
+	ID            int64
+	ImportID      int64
+	SummaryDigest string
+	DateFrom      pgtype.Date
+	DateTo        pgtype.Date
+	AuditSeq      int64
+	Result        []byte
 }

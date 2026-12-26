@@ -1,21 +1,32 @@
-# Payment Reconciliation Workbench
+# Recon Workbench
+
+[Try the recorded demo](https://orivstelq.github.io/payment-reconciliation-workbench/demo.html) · [First reconciliation](docs/guide.md) · [Documentation](https://orivstelq.github.io/payment-reconciliation-workbench/docs.html) · [Releases](https://github.com/orivstelq/payment-reconciliation-workbench/releases)
+
+![Signed exposure and reconciliation coverage in a synthetic workspace](docs/screenshots/close-overview.png)
 
 Recon Workbench is a self-hosted application for comparing accounting postings, payment activity, processor payouts, and bank movements. It records imported evidence and financial decisions with provenance, signed allocation legs, versioned rules, and an audit checkpoint. It can run in an empty workspace and uses local authentication.
 
+## Verify an import
+
+Supply an itemized Stripe payout CSV and its optional summary to compare transaction counts and signed gross, fee and net amounts by category and currency. Preview every difference before confirming. Investigate source rows from the exception queue and preserve the original files and report digests for audit. The [report-control guide](docs/report-controls.md) explains the scope of this check.
+
 ## Run locally
 
-Install Docker with Compose and OpenSSL, then run:
+Install Git, Make, OpenSSL and Docker with Compose v2. Use an empty workspace for the sample exercise.
 
 ```sh
-git clone --branch v0.1.0 https://github.com/orivstelq/payment-reconciliation-workbench.git
+git clone --branch v1.0.0 https://github.com/orivstelq/payment-reconciliation-workbench.git
 cd payment-reconciliation-workbench
 make configure
 docker compose up --build --wait
+curl --fail http://127.0.0.1:8074/readyz
 ```
 
 Open [the workbench on port 8074](http://127.0.0.1:8074). Create the first administrator. In **Accounts & rules**, add a legal entity, a processor account, a bank account, and a ledger account. Configure the eligible relationships for each currency. Create a separate approver in **Access management** to test financial decisions. The container stack stores records in a PostgreSQL volume and publishes the application on loopback.
 
-For local builds, use Go 1.27.5, Node 24, npm, and PostgreSQL 18. Set `DATABASE_URL` to a development database URL, run `go run ./cmd/reconcile migrate`, then run `make build` and `bin/reconcile serve`. For a restricted runtime role, follow the deployment guide.
+For Apple Silicon or Linux x86-64 packages with checksums and CycloneDX inventories, follow [native installation](docs/native-install.md) or build from source. For local builds, use Go 1.27.5, Node 24, npm, and PostgreSQL 18. Set `DATABASE_URL` to a development database URL, run `go run ./cmd/reconcile migrate`, then run `make build` and `bin/reconcile serve`. For a restricted runtime role, follow the deployment guide.
+
+The [guided exercise](docs/guide.md) uses four optional synthetic reports. Confirm each file explicitly. The public site serves a recording, screenshots, guides and synthetic evidence. It has no financial API or sign-in.
 
 ## Workflows
 
@@ -49,3 +60,5 @@ The generator supports up to 20,000 captures per currency so each fixture fits w
 See [known limitations](docs/financial.md#known-limitations) before using the workbench with real financial evidence.
 
 License [Apache 2.0](LICENSE).
+
+Before upgrading an existing database, run the [historical journal preflight](docs/legacy-journals.md). Migration 009 preserves historical snapshots and blocks new closes that include an affected posting.

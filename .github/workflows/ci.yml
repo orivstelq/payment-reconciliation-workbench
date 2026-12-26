@@ -46,10 +46,14 @@ jobs:
       - run: make checks
       - run: make race
       - name: Verify three-stage reconciliation against generated source controls
-        if: inputs.scale_fixture
+        if: inputs.scale_fixture || github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         env:
           WORKBENCH_SCENARIO_TEST: '1'
         run: go test ./internal/storage -run '^TestPostgresGeneratedThreeStageReconciliation$' -count=1 -timeout=4m -v
+      - name: Terminate and reclaim a worker before commit
+        env:
+          WORKBENCH_RECOVERY_TEST: '1'
+        run: go test ./internal/storage -run '^TestPostgresWorkerTermination$' -count=1 -timeout=1m -v
       - name: Fuzz amount and bank parsing
         run: |
           go test ./internal/money -run '^$' -fuzz '^FuzzParse$' -fuzztime 8s
@@ -72,6 +76,27 @@ jobs:
           "$(go env GOPATH)/bin/sqlc" generate
           git diff --exit-code internal/storage/dbgen
       - run: make build
+      - name: Verify native Linux distribution
+        run: |
+          out="$RUNNER_TEMP/workbench-native"
+          python3 scripts/package-native.py --target linux/amd64 --output-dir "$out"
+          cd "$out"
+          sha256sum -c ./*.sha256
+          tar -xzf ./*.tar.gz
+          cd reconcile-v*-linux-amd64
+          test "$(./reconcile version)" = "1.0.0"
+          export DATABASE_URL="$WORKBENCH_TEST_DATABASE" RECONCILE_ASSETS="$PWD/web"
+          ./reconcile migrate
+          ./reconcile doctor
+          ./reconcile serve > "$RUNNER_TEMP/native-http.log" 2>&1 & service_pid=$!
+          trap 'kill "$service_pid" 2>/dev/null || true' EXIT
+          curl --fail --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8074/readyz
+          curl --fail --silent http://127.0.0.1:8074/ | grep -q '<div id="root">'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: workbench-native-linux-amd64
+          path: ${{ runner.temp }}/workbench-native/*.tar.gz*
+          if-no-files-found: error
 
   browser:
     runs-on: ubuntu-24.04
@@ -92,11 +117,23 @@ jobs:
           npm ci --prefix web --no-audit --no-fund
           cd web
           npx playwright install --with-deps chromium
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+      - name: Verify the public recording, documentation and mobile demo
+        run: |
+          uv run scripts/build-site.py "$RUNNER_TEMP/public"
+          python3 -m http.server 18405 --bind 127.0.0.1 --directory "$RUNNER_TEMP/public" > "$RUNNER_TEMP/site.log" 2>&1 &
+          site_pid=$!
+          trap 'kill "$site_pid" 2>/dev/null || true' EXIT
+          curl --fail --retry 4 --retry-delay 1 --retry-connrefused http://127.0.0.1:18405/ -o /dev/null
+          cd web
+          node site-test.mjs http://127.0.0.1:18405/
       - name: Start clean Docker deployment and verify readiness
         run: |
           make configure
           docker compose up --build --wait
           curl --fail http://127.0.0.1:8074/readyz
+      - name: Verify the guided installation example
+        run: docker compose run --rm --no-deps -v "$PWD/site/sample:/sample:ro" app verify --checkpoint 37904d74c68ec9d962e64f2d437e009e07b7d4a54b11d710a5798a8a7a3ff279 /sample/evidence.zip
       - name: Verify browser workflows
         env:
           WORKBENCH_SCREENSHOTS: ${{ runner.temp }}/workbench-screenshots

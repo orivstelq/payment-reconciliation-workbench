@@ -40,11 +40,12 @@ type Config struct {
 }
 
 type Server struct {
-	store   *storage.Store
-	cfg     Config
-	log     *slog.Logger
-	limiter limit
-	uploads chan struct{}
+	store          *storage.Store
+	cfg            Config
+	log            *slog.Logger
+	limiter        limit
+	uploads        chan struct{}
+	investigations chan struct{}
 }
 
 type limit struct {
@@ -83,7 +84,7 @@ func (l *limit) take(key string) bool {
 }
 
 func New(store *storage.Store, cfg Config, log *slog.Logger) http.Handler {
-	s := &Server{store: store, cfg: cfg, log: log, limiter: limit{attempts: make(map[string]bucket)}, uploads: make(chan struct{}, 2)}
+	s := &Server{store: store, cfg: cfg, log: log, limiter: limit{attempts: make(map[string]bucket)}, uploads: make(chan struct{}, 2), investigations: make(chan struct{}, 2)}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { send(w, 200, map[string]string{"status": "ok"}) })
 	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -397,7 +398,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, u auth.User) {
 		s.report(w, domain.ErrInvalid)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUpload+(64<<10))
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUpload+ingestion.MaxStripeSummaryBytes+(64<<10))
 	reader, err := r.MultipartReader()
 	if err != nil {
 		failure(w, 400, "invalid_report", "Choose a CSV or XML report")
@@ -426,8 +427,24 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, u auth.User) {
 		return
 	}
 	part.Close()
-	if _, err := reader.NextPart(); !errors.Is(err, io.EOF) {
-		failure(w, 400, "invalid_report", "A single file is required")
+	control, err := reader.NextPart()
+	from, to := r.URL.Query().Get("control_from"), r.URL.Query().Get("control_to")
+	if err == nil {
+		if opts.Format != "stripe_itemized" || control.FormName() != "summary" || control.FileName() == "" {
+			failure(w, 400, "invalid_report", "Expected an optional Stripe summary after the itemized report")
+			return
+		}
+		result.StripeControl, err = ingestion.CompareStripeSummary(control, items, result, account, from, to)
+		if err != nil {
+			failure(w, 400, "invalid_report", "Invalid Stripe summary or reporting interval")
+			return
+		}
+		if _, err = reader.NextPart(); !errors.Is(err, io.EOF) {
+			failure(w, 400, "invalid_report", "Unexpected additional upload")
+			return
+		}
+	} else if !errors.Is(err, io.EOF) || from != "" || to != "" {
+		failure(w, 400, "invalid_report", "Reporting controls require a Stripe summary file")
 		return
 	}
 	var existing int64
@@ -488,10 +505,24 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, u auth.User) {
 	q := r.URL.Query()
 	opt := storage.ListOptions{Limit: 50, Query: q.Get("q"), Status: q.Get("status"), Currency: q.Get("currency")}
 	for key := range q {
-		if key != "q" && key != "status" && key != "currency" && key != "after" && key != "account" && key != "relationship" && key != "limit" {
+		if key != "q" && key != "status" && key != "currency" && key != "after" && key != "account" && key != "relationship" && key != "limit" && key != "from" && key != "to" {
 			s.report(w, domain.ErrInvalid)
 			return
 		}
+	}
+	for key, target := range map[string]**time.Time{"from": &opt.From, "to": &opt.To} {
+		if raw := q.Get(key); raw != "" {
+			d, err := time.Parse(time.DateOnly, raw)
+			if err != nil || (resource != "events" && resource != "settlements" && resource != "runs") {
+				s.report(w, domain.ErrInvalid)
+				return
+			}
+			*target = &d
+		}
+	}
+	if opt.From != nil && opt.To != nil && !opt.From.Before(*opt.To) {
+		s.report(w, domain.ErrInvalid)
+		return
 	}
 	if len(opt.Query) > 100 || len(opt.Status) > 24 {
 		s.report(w, domain.ErrInvalid)
@@ -553,7 +584,7 @@ func (s *Server) mutation(w http.ResponseWriter, r *http.Request, u auth.User) {
 	admin := u.Role == "administrator"
 	allowed := operator(u)
 	switch resource {
-	case "users", "entities", "accounts", "relationships", "rules", "fee-schedules", "mapping-profiles":
+	case "approval-policies", "users", "entities", "accounts", "relationships", "rules", "fee-schedules", "mapping-profiles":
 		allowed = admin
 	case "approvals":
 		if action == "decide" {
@@ -592,6 +623,9 @@ func (s *Server) mutation(w http.ResponseWriter, r *http.Request, u auth.User) {
 	var userInput auth.Credentials
 	var hash string
 	if resource == "users" && action == "" {
+		// Never persist a fast hash of a request containing a password. The unique
+		// username prevents a retry from creating a second identity.
+		key = ""
 		if err = decode(body, &userInput); err == nil {
 			hash, err = auth.Encode(userInput.Password)
 		}
@@ -609,7 +643,7 @@ func (s *Server) mutation(w http.ResponseWriter, r *http.Request, u auth.User) {
 		created := func(id int64, err error) (any, error) { return map[string]int64{"ID": id}, err }
 		ok := map[string]bool{"OK": true}
 		switch resource + ":" + action {
-		case "entities:", "accounts:", "relationships:", "rules:", "fee-schedules:", "mapping-profiles:":
+		case "approval-policies:", "entities:", "accounts:", "relationships:", "rules:", "fee-schedules:", "mapping-profiles:":
 			var input storage.Configuration
 			if err := decode(body, &input); err != nil {
 				return nil, err
@@ -677,6 +711,13 @@ func (s *Server) mutation(w http.ResponseWriter, r *http.Request, u auth.User) {
 }
 
 func (s *Server) replay(w http.ResponseWriter, r *http.Request, u auth.User) {
+	select {
+	case s.investigations <- struct{}{}:
+		defer func() { <-s.investigations }()
+	default:
+		failure(w, 429, "busy", "Two investigations are already running")
+		return
+	}
 	input, err := request[storage.RunInput](w, r)
 	if err != nil {
 		s.report(w, err)
@@ -693,7 +734,16 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request, u auth.User) {
 }
 
 func (s *Server) verify(w http.ResponseWriter, r *http.Request, u auth.User) {
-	result, err := storage.AuditCheck(r.Context(), s.store)
+	select {
+	case s.investigations <- struct{}{}:
+		defer func() { <-s.investigations }()
+	default:
+		failure(w, 429, "busy", "Two investigations are already running")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	result, err := storage.AuditCheck(ctx, s.store)
 	if err != nil {
 		s.report(w, err)
 		return
@@ -702,6 +752,13 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request, u auth.User) {
 }
 
 func (s *Server) bundle(w http.ResponseWriter, r *http.Request, u auth.User) {
+	select {
+	case s.investigations <- struct{}{}:
+		defer func() { <-s.investigations }()
+	default:
+		failure(w, 429, "busy", "Two investigations are already running")
+		return
+	}
 	id, err := positive(r.PathValue("id"))
 	if err != nil {
 		s.report(w, err)
@@ -755,7 +812,8 @@ func (s *Server) journal(w http.ResponseWriter, r *http.Request, u auth.User) {
 }
 
 func csvField(s string) string {
-	if len(s) > 0 && strings.ContainsRune("=+-@\t\r\n", rune(s[0])) {
+	value := strings.TrimLeft(s, " \ufeff")
+	if len(value) > 0 && strings.ContainsRune("=+-@\t\r\n", rune(value[0])) {
 		return "'" + s
 	}
 	return s
@@ -778,6 +836,8 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, u auth.User) {
   'matches',(SELECT count(*) FROM match_group g WHERE g.relationship_id=r.id AND NOT EXISTS(SELECT 1 FROM match_reversal v WHERE v.match_id=g.id)),
   'verified_units',(SELECT coalesce(sum(a.units),0)::text FROM allocation a WHERE a.relationship_id=r.id AND a.side='right'
     AND NOT EXISTS(SELECT 1 FROM match_reversal v WHERE v.match_id=a.match_id)),
+  'period',(SELECT state FROM close_period WHERE relationship_id=r.id ORDER BY date_to DESC LIMIT 1),
+  'latest',(SELECT jsonb_build_object('run',j.id,'start',j.date_from,'end',j.date_to,'balances',j.result->'balances') FROM job j WHERE j.relationship_id=r.id AND j.state='succeeded' ORDER BY id DESC LIMIT 1),
   'last_run',(SELECT j.created_at FROM job j WHERE j.relationship_id=r.id AND j.state='succeeded' ORDER BY id DESC LIMIT 1))
   FROM relationship r ORDER BY id LIMIT 100`)
 	if err != nil {

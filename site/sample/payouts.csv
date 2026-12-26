@@ -1,0 +1,3 @@
+payout_id,bank_reference,arrival_date,currency,amount,item_count,control_reference
+po_oc_1,settle_oc_1,2026-01-06,USD,71.80,2,c_oc_1
+po_oc_2,settle_oc_2,2026-01-20,USD,193.90,1,c_oc_2

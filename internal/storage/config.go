@@ -14,6 +14,7 @@ import (
 )
 
 type Configuration struct {
+	CheckerID      int64
 	Label          string
 	Kind           string
 	SourceRef      string
@@ -38,6 +39,24 @@ func Configure(ctx context.Context, tx pgx.Tx, actor int64, kind string, in Conf
 	var id int64
 	var err error
 	switch kind {
+	case "approval-policies":
+		if in.CheckerID < 0 {
+			return 0, domain.ErrInvalid
+		}
+		var allowed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_user WHERE id=$1 AND active AND role='administrator')
+ AND ($2::bigint=0 OR EXISTS(SELECT 1 FROM app_user WHERE id=$2 AND active AND role='approver'))`, actor, in.CheckerID).Scan(&allowed); err != nil {
+			return 0, err
+		}
+		if !allowed {
+			return 0, domain.ErrForbidden
+		}
+		seq, err := Append(ctx, tx, actor, "configuration.approval_policy", map[string]any{"kind": in.Kind, "checker": in.CheckerID})
+		if err != nil {
+			return 0, err
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO approval_policy(kind,checker,audit_seq) VALUES($1,NULLIF($2,0),$3) RETURNING id`, in.Kind, in.CheckerID, seq).Scan(&id)
+		return id, err
 	case "entities":
 		if label == "" {
 			return 0, domain.ErrInvalid
@@ -62,9 +81,9 @@ func Configure(ctx context.Context, tx pgx.Tx, actor int64, kind string, in Conf
 			return 0, domain.ErrInvalid
 		}
 		rule := in.Rule
-		err = tx.QueryRow(ctx, `INSERT INTO rule(relationship_id,window_days,max_pool,max_subset,budget,business_days,holidays)
- VALUES($1,$2,$3,$4,$5,$6,coalesce($7::text[],'{}')) RETURNING id`,
-			in.RelationshipID, rule.WindowDays, rule.MaxPool, rule.MaxSubset, rule.Budget, rule.BusinessDays, rule.Holidays).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO rule(relationship_id,window_days,max_pool,max_subset,budget,business_days,holidays,exact_only)
+ VALUES($1,$2,$3,$4,$5,$6,coalesce($7::text[],'{}'),$8) RETURNING id`,
+			in.RelationshipID, rule.WindowDays, rule.MaxPool, rule.MaxSubset, rule.Budget, rule.BusinessDays, rule.Holidays, rule.ExactOnly).Scan(&id)
 	case "fee-schedules":
 		if in.Fee == nil || in.Fee.Validate() != nil || in.Effective.IsZero() || !feeCategory(in.Category) ||
 			(in.Category == "dispute_fee" && in.Fee.Numerator != 0) {
@@ -100,33 +119,39 @@ func Configure(ctx context.Context, tx pgx.Tx, actor int64, kind string, in Conf
 }
 
 type ListOptions struct {
+	From, To                     *time.Time
 	After, Account, Relationship int64
 	Query, Status, Currency      string
 	Limit                        int
 }
 
 var views = map[string]string{
+	"approval-policies": `SELECT p.*,coalesce(u.username,'Any independent approver') checker_name,
+ CASE WHEN p.id=max(p.id) OVER(PARTITION BY p.kind) THEN 'current' ELSE 'superseded' END status
+ FROM approval_policy p LEFT JOIN app_user u ON u.id=p.checker`,
 	"entities":         `SELECT id,label FROM entity`,
 	"accounts":         `SELECT a.id,a.label,a.kind,a.entity_id,e.label entity FROM account a JOIN entity e ON e.id=a.entity_id`,
 	"relationships":    `SELECT r.*,l.label left_account,b.label right_account FROM relationship r JOIN account l ON l.id=r.left_id JOIN account b ON b.id=r.right_id`,
 	"rules":            `SELECT * FROM rule`,
 	"fee-schedules":    `SELECT * FROM fee_schedule`,
 	"mapping-profiles": `SELECT * FROM mapping_profile`,
-	"imports":          `SELECT i.id,i.account_id,a.label account,i.format,i.digest,i.created_at,i.result FROM import_batch i JOIN account a ON a.id=i.account_id`,
+	"imports": `SELECT i.id,i.account_id,a.label account,i.format,i.digest,i.created_at,i.result,
+  (SELECT coalesce(jsonb_agg(jsonb_build_object('Status',c.result->>'Status','From',c.date_from,'To',c.date_to,'SummarySHA256',c.summary_digest) ORDER BY c.id),'[]') FROM stripe_report_control c WHERE c.import_id=i.id) report_controls FROM import_batch i JOIN account a ON a.id=i.account_id`,
 	"events": `SELECT e.id,e.account_id,a.label account,e.currency,e.category,e.reference,e.related,e.payout,e.source_id,e.effective,e.ingested,
    e.net::text units,e.quarantined,e.import_id,e.row_number,e.audit_seq,e.body FROM evidence e JOIN account a ON a.id=e.account_id`,
 	"settlements": `SELECT e.id,e.account_id,a.label account,e.payout,e.currency,e.reference,e.effective,e.net::text units,e.quarantined,
   (SELECT count(*) FROM evidence i WHERE i.account_id=e.account_id AND i.payout=e.payout AND i.currency=e.currency AND i.category NOT LIKE 'payout_%') item_count,
   (SELECT sum(i.net)::text FROM evidence i WHERE i.account_id=e.account_id AND i.payout=e.payout AND i.currency=e.currency AND i.category NOT LIKE 'payout_%' AND NOT i.quarantined) item_total
   FROM evidence e JOIN account a ON a.id=e.account_id WHERE e.category='payout_initiated'`,
-	"runs": `SELECT j.id,j.relationship_id,r.label relationship,j.rule_id,j.state status,j.attempt,j.progress,j.created_at,j.lease_until,j.error,j.cutoff,j.date_from,j.date_to,j.result FROM job j JOIN relationship r ON r.id=j.relationship_id`,
+	"runs": `SELECT j.id,j.relationship_id,r.currency,r.label relationship,j.rule_id,j.state status,j.attempt,j.progress,j.created_at,j.lease_until,j.error,j.cutoff,j.date_from,j.date_to,j.result FROM job j JOIN relationship r ON r.id=j.relationship_id`,
 	"matches": `SELECT g.id,g.relationship_id,r.label relationship,r.currency,g.job_id,g.audit_seq,g.trace,
   CASE WHEN mr.match_id IS NULL THEN 'active' ELSE 'reversed' END status
   FROM match_group g JOIN relationship r ON r.id=g.relationship_id LEFT JOIN match_reversal mr ON mr.match_id=g.id`,
 	"exceptions": `SELECT x.id,x.relationship_id,x.evidence_id,x.import_id,x.kind,x.severity,x.status,x.owner_id,u.username owner,
-  e.currency,e.net::text units,e.source_id,e.category,x.detail,x.created_at,x.updated_at
+  e.currency,CASE WHEN x.kind='fee_variance' THEN ((x.detail->>'LeftAmount')::numeric-(x.detail->>'RightAmount')::numeric)::text ELSE e.net::text END units,e.source_id,e.category,x.detail,x.created_at,x.updated_at
   FROM exception x LEFT JOIN evidence e ON e.id=x.evidence_id LEFT JOIN app_user u ON u.id=x.owner_id`,
-	"approvals": `SELECT p.id,p.kind,p.maker,u.username maker_name,p.exception_id,p.relationship_id,p.rationale,p.details,p.audit_seq,a.checker,
+	"approvals": `SELECT p.id,p.kind,p.maker,u.username maker_name,p.exception_id,p.relationship_id,p.rationale,p.details,p.audit_seq,a.checker,(SELECT username FROM app_user WHERE id=a.checker) checker_name,
+ (SELECT checker FROM approval_policy WHERE kind=p.kind ORDER BY id DESC LIMIT 1) required_checker,
   a.rationale decision_rationale,CASE WHEN a.proposal_id IS NULL THEN 'pending' WHEN a.approved THEN 'approved' ELSE 'rejected' END status
   FROM proposal p JOIN app_user u ON u.id=p.maker LEFT JOIN approval a ON a.proposal_id=p.id`,
 	"journal": `SELECT id,proposal_id,audit_seq,currency,debit,credit,units::text,reversal_of FROM journal`,
@@ -148,7 +173,9 @@ func (s *Store) List(ctx context.Context, resource string, opt ListOptions) ([]j
  AND ($4::text='' OR to_jsonb(v)->>'currency'=$4)
  AND ($5::bigint=0 OR (to_jsonb(v)->>'account_id')::bigint=$5)
  AND ($6::bigint=0 OR (to_jsonb(v)->>'relationship_id')::bigint=$6)
- ORDER BY v.id DESC LIMIT $7`, opt.After, opt.Query, opt.Status, opt.Currency, opt.Account, opt.Relationship, opt.Limit)
+ AND ($8::timestamptz IS NULL OR coalesce((to_jsonb(v)->>'effective')::timestamptz,(to_jsonb(v)->>'date_from')::timestamptz)>=$8)
+ AND ($9::timestamptz IS NULL OR coalesce((to_jsonb(v)->>'effective')::timestamptz,(to_jsonb(v)->>'date_from')::timestamptz)<$9)
+ ORDER BY v.id DESC LIMIT $7`, opt.After, opt.Query, opt.Status, opt.Currency, opt.Account, opt.Relationship, opt.Limit, opt.From, opt.To)
 }
 
 func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.RawMessage, error) {
@@ -158,11 +185,30 @@ func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.Raw
 	}
 	extra := "'{}'::jsonb"
 	switch resource {
+	case "approvals":
+		extra = `jsonb_build_object('proposed_legs',(SELECT jsonb_agg(q) FROM (
+ SELECT e.id,e.currency,e.source_id,e.reference,l."Side" side,l."Units" units
+ FROM jsonb_to_recordset(coalesce(nullif(v.details->'Legs','null'),'[]')) l("EvidenceID" bigint,"Side" text,"Units" text)
+ JOIN evidence e ON e.id=l."EvidenceID" ORDER BY l."Side",e.id) q),
+ 'source',(SELECT jsonb_build_object('source_id',e.source_id,'batch',e.import_id,'reference',e.reference,'units',e.net::text,'currency',e.currency)
+ FROM exception x JOIN evidence e ON e.id=x.evidence_id WHERE x.id=v.exception_id),
+ 'revision',(SELECT to_jsonb(b) FROM bank_revision b WHERE b.exception_id=v.exception_id))`
 	case "events":
-		extra = `jsonb_build_object('related_events',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
+		extra = `jsonb_build_object('revision',(SELECT to_jsonb(c) FROM reference_correction c WHERE c.evidence_id=v.id),
+ 'capacity',(SELECT jsonb_agg(c) FROM (
+ SELECT r.id,r.label, coalesce(a.used,0)::text allocated,
+ CASE WHEN v.quarantined THEN NULL ELSE coalesce(u.units,0)::text END remaining
+ FROM relationship r LEFT JOIN LATERAL (SELECT sum(l.units) used FROM allocation l JOIN relationship m ON m.id=l.relationship_id
+ WHERE m.kind=r.kind AND l.evidence_id=v.id AND NOT EXISTS(SELECT 1 FROM match_reversal rev WHERE rev.match_id=l.match_id)) a ON true
+ LEFT JOIN LATERAL (SELECT units FROM close_unallocated(r.id,v.effective,v.effective+interval '1 microsecond') WHERE evidence_id=v.id) u ON true
+ WHERE v.account_id IN (r.left_id,r.right_id) AND r.currency=v.currency AND (a.used IS NOT NULL OR u.units IS NOT NULL)
+ ORDER BY r.id) c),
+ 'history',(SELECT jsonb_agg(h) FROM (SELECT m.id,m.audit_seq,a.side,a.units::text,rev.audit_seq reversed_at,m.trace->>'Pass' method
+ FROM allocation a JOIN match_group m ON m.id=a.match_id LEFT JOIN match_reversal rev ON rev.match_id=m.id WHERE a.evidence_id=v.id ORDER BY m.id DESC LIMIT 100) h),
+ 'related_events',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
     SELECT e.id,e.category,e.source_id,e.reference,e.effective,e.net::text units
     FROM evidence e WHERE e.id<>v.id AND e.account_id=v.account_id AND e.currency=v.currency AND
-    ((v.source_id<>'' AND e.related=v.source_id) OR (v.reference<>'' AND e.related=v.reference) OR
+    ((v.payout<>'' AND e.payout=v.payout AND (v.category LIKE 'payout_%' OR e.category LIKE 'payout_%')) OR (v.source_id<>'' AND e.related=v.source_id) OR (v.reference<>'' AND e.related=v.reference) OR
     (v.related<>'' AND (e.reference=v.related OR e.source_id=v.related)))
     ORDER BY e.effective,e.id LIMIT 100) x))`
 	case "settlements":
@@ -179,13 +225,23 @@ func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.Raw
 		extra = `jsonb_build_object('legs',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
    SELECT l.evidence_id,l.side,l.units::text,e.source_id,e.reference,e.category,e.effective,a.label account
    FROM allocation l JOIN evidence e ON e.id=l.evidence_id JOIN account a ON a.id=e.account_id WHERE l.match_id=v.id ORDER BY l.side,l.evidence_id) x))`
+	case "imports":
+		extra = `jsonb_build_object('report_controls',(SELECT coalesce(jsonb_agg(c.result ORDER BY c.id),'[]') FROM stripe_report_control c WHERE c.import_id=v.id))`
 	case "exceptions":
-		extra = `jsonb_build_object('notes',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
+		extra = `jsonb_build_object('candidates',(SELECT jsonb_agg(q) FROM (SELECT e.id,e.reference,e.source_id,e.currency,e.net::text units FROM evidence e
+ WHERE e.id IN (SELECT value::bigint FROM jsonb_array_elements_text(nullif(v.detail->'EvidenceIDs','null')))
+ AND e.id<>v.evidence_id AND e.currency=v.currency ORDER BY e.id LIMIT 60) q),
+ 'notes',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
    SELECT n.note,u.username actor,a.occurred_at FROM exception_note n JOIN audit_event a ON a.seq=n.audit_seq
    LEFT JOIN app_user u ON u.id=a.actor WHERE n.exception_id=v.id ORDER BY n.id DESC LIMIT 100) x),
-   'evidence',(SELECT body FROM evidence WHERE id=v.evidence_id))`
+   'evidence',(SELECT body FROM evidence WHERE id=v.evidence_id),
+   'revision',(SELECT to_jsonb(b)||jsonb_build_object(
+    'periods',(SELECT jsonb_agg(p.id) FROM close_period p JOIN relationship r ON r.id=p.relationship_id WHERE r.right_id=b.account_id AND r.currency=b.currency AND p.date_from<=b.effective AND p.date_to>b.effective),
+    'runs',(SELECT jsonb_agg(j.id) FROM job j JOIN relationship r ON r.id=j.relationship_id WHERE r.right_id=b.account_id AND r.currency=b.currency AND j.date_from<=b.effective AND j.date_to>b.effective))
+    FROM bank_revision b WHERE b.exception_id=v.id))`
 	case "periods":
-		extra = `jsonb_build_object('snapshot',(SELECT body FROM close_snapshot WHERE id=v.snapshot_id))`
+		extra = `jsonb_build_object('snapshots',(SELECT jsonb_agg(jsonb_build_object('id',id,'cutoff',cutoff,'sequence',audit_seq) ORDER BY id DESC) FROM close_snapshot WHERE period_id=v.id),
+ 'snapshot',(SELECT body FROM close_snapshot WHERE id=v.snapshot_id))`
 	}
 	var raw json.RawMessage
 	err := s.DB.QueryRow(ctx, `SELECT to_jsonb(v)||`+extra+` FROM (`+view+`) v WHERE id=$1`, id).Scan(&raw)

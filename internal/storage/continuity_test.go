@@ -114,6 +114,12 @@ func TestPostgresStatementContinuity(t *testing.T) {
 	if other, err := s.StatementContinuity(ctx, 4); err != nil || len(other) != 0 {
 		t.Fatal(other, err)
 	}
+	executeSQL(t, s, `INSERT INTO relationship(entity_id,label,kind,currency,left_id,right_id) VALUES(1,'Statements','payout_bank','USD',1,3);
+ INSERT INTO close_period(relationship_id,date_from,date_to) VALUES(2,'2026-03-01','2026-04-01')`)
+	check, _, err := CheckPeriod(ctx, s.DB, 1)
+	if err != nil || !strings.Contains(strings.Join(check.Blockers, " "), "Opening booked balance differs") {
+		t.Fatal(check, err)
+	}
 	// A distinct re-export still contributes ambiguous statement evidence,
 	// even when the existing row identity prevents another financial entry.
 	if duplicate := confirm("overlap", second); duplicate.ExactDuplicates != 1 || duplicate.Accepted != 0 {

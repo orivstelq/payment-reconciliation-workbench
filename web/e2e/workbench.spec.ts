@@ -1,7 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const credentials = (name: string) => ({
   username: name,
@@ -74,11 +75,56 @@ async function upload(page: Page, format: string, account: string, name: string,
   await expect(page.getByRole('status').filter({ hasText: /Batch #\d+ .* accepted/ })).toBeVisible();
 }
 
-async function run(page: Page, name: string) {
+async function compareStripeReports(page: Page) {
+  const header = 'reporting_category,currency,count,gross,fee,net\n';
+  const summary = header + 'charge,USD,2,300.00,9.30,290.70\nrefund,USD,1,-25.00,0.00,-25.00\n';
+  const input = page.getByLabel('Stripe payout summary CSV (optional)');
+  const comparison = page.getByRole('region', { name: 'Stripe summary comparison' });
+  const digest = (data: string) => createHash('sha256').update(data).digest('hex');
+  await page.getByLabel('Source report').setInputFiles({ name: 'stripe.csv', mimeType: 'text/csv', buffer: Buffer.from(reports.activity) });
+  await input.setInputFiles({ name: 'summary.csv', mimeType: 'text/csv', buffer: Buffer.from(summary.replace('charge,USD,2', 'charge,USD,1')) });
+  await page.getByLabel('Reporting start (UTC, inclusive)').fill('2026-01-01');
+  await page.getByLabel('Reporting end (UTC, exclusive)').fill('2026-02-01');
+  await page.getByRole('button', { name: 'Preview import' }).click();
+  await expect(comparison.getByText('Mismatch', { exact: true })).toBeVisible();
+  const charge = comparison.getByRole('rowgroup').filter({ hasText: 'USD · Charge' });
+  await expect(charge.getByRole('row', { name: /Summary/ })).toContainText('Difference');
+  await expect(charge.getByRole('row', { name: /Summary/ }).getByRole('cell').nth(1)).toHaveText('1');
+  await expect(charge.getByRole('row', { name: /Itemized/ }).getByRole('cell').first()).toHaveText('2');
+  await expect(page.getByRole('button', { name: 'Confirm import' })).toBeDisabled();
+  await comparison.scrollIntoViewIfNeeded();
+  await record(page, 'stripe-summary-mismatch', 'Payment Reconciliation Workbench');
+  const audit = await new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(audit.violations).toEqual([]);
+  await page.getByRole('button', { name: 'Discard preview' }).click();
+  await input.setInputFiles({ name: 'partial-summary.csv', mimeType: 'text/csv', buffer: Buffer.from(summary.replace('9.30,290.70', '9.30,290.71')) });
+  await page.getByRole('button', { name: 'Preview import' }).click();
+  await expect(comparison.getByText('Unverified', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirm import' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Discard preview' }).click();
+  await input.setInputFiles({ name: 'summary.csv', mimeType: 'text/csv', buffer: Buffer.from(summary) });
+  await page.getByRole('button', { name: 'Preview import' }).click();
+  await expect(comparison.getByText('Verified', { exact: true })).toBeVisible();
+  await expect(comparison.getByRole('table')).toContainText('290.70 USD');
+  await expect(comparison.getByRole('table')).toContainText('−25.00 USD');
+  await comparison.getByText('Report SHA-256 digests').click();
+  await expect(comparison.getByText(digest(summary))).toBeVisible();
+  await expect(comparison.getByText(digest(reports.activity))).toBeVisible();
+  await page.getByRole('button', { name: 'Attach verified summary' }).click();
+  await expect(page.getByRole('status').filter({ hasText: /Verified summary attached to batch #/ })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'View 1 verified' }).click();
+  const dialog = page.getByRole('dialog', { name: /Verified summaries for batch/ });
+  await expect(dialog.getByRole('table')).toContainText('290.70 USD');
+  await expect(dialog.getByText(/2026-01-01 inclusive to 2026-02-01 exclusive/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close dialog' }).click();
+}
+
+async function run(page: Page, name: string, start = '2026-01-01') {
   await page.getByRole('button', { name: 'Start reconciliation' }).click();
   const d = page.getByRole('dialog');
   await d.getByLabel('Relationship').selectOption({ label: name });
-  await d.getByLabel('Start date (UTC)', { exact: true }).fill('2026-01-01');
+  await d.getByLabel('Start date (UTC)', { exact: true }).fill(start);
   await d.getByLabel('End date (UTC, exclusive)').fill('2026-02-01');
   await d.getByRole('button', { name: 'Start reconciliation' }).click();
   await expect(d).toHaveCount(0);
@@ -116,6 +162,14 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   await expect(page.locator('.sidebar-foot .version')).toHaveText(`v${version}`);
 
+  const { User: actor } = await (await page.request.get('/api/v1/session')).json();
+  const headers = { Origin: new URL(page.url()).origin, 'X-CSRF-Token': actor.CSRF };
+  for (const bad of [{ Origin: headers.Origin }, { ...headers, Origin: 'https://invalid.example' }, headers]) {
+    const response = await page.request.post('/api/v1/approvals/1/decide', { headers: bad, data: { Approve: true, Rationale: 'Blocked maker request' } });
+    expect(response.status()).toBe(403);
+  }
+  expect((await page.request.post('/api/v1/entities', { headers: { Origin: headers.Origin }, data: { Label: 'Denied' } })).status()).toBe(403);
+  expect((await page.request.post('/api/v1/entities', { headers: { ...headers, Origin: 'https://invalid.example' }, data: { Label: 'Denied' } })).status()).toBe(403);
   await nav(page, 'Access management');
   await page.getByRole('button', { name: 'Add user' }).click();
   let d = page.getByRole('dialog');
@@ -126,6 +180,13 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   await expect(d).toHaveCount(0);
 
   await nav(page, 'Accounts & rules');
+  await page.getByRole('button', { name: 'Approval policies', exact: true }).click();
+  await page.getByRole('button', { name: 'Add approval policy' }).click();
+  await d.getByLabel('Decision type').selectOption('journal');
+  await d.getByLabel('Required approver').selectOption({ label: checker.username });
+  await d.getByRole('button', { name: 'Save configuration' }).click();
+  await expect(d).toHaveCount(0);
+  await page.getByRole('button', { name: 'Legal entities', exact: true }).click();
   await page.getByRole('button', { name: 'Add entity' }).click();
   await d.getByLabel('Name', { exact: true }).fill('Northline Commerce');
   await d.getByRole('button', { name: 'Save configuration' }).click();
@@ -147,6 +208,7 @@ test('real import, match, approval, reversal, replay and close workflow', async 
 
   await nav(page, 'Import workbench');
   await upload(page, 'stripe_itemized', 'Northline Stripe', 'stripe.csv', reports.activity);
+  await compareStripeReports(page);
   await upload(page, 'payout_control', 'Northline Stripe', 'payout.csv', reports.payouts);
   await upload(page, 'camt053', 'Operations bank', 'bank.xml', reports.bank);
   await expect(page.getByRole('table', { name: 'Statement balance checks' })).toContainText('Verified');
@@ -177,8 +239,33 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   await record(page, 'settlement-inspector', 'Payment Reconciliation Workbench');
 
   await nav(page, 'Exception queue');
-  await page.getByRole('button', { name: 'Missing in bank' }).click();
-  await expect(page.getByRole('heading', { name: 'Investigation', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Skip to content' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page).toHaveURL(/#\/exceptions$/);
+  await page.getByLabel('Filter by currency').selectOption('JPY');
+  await expect(page.getByText('No records match these filters')).toBeVisible();
+  await page.getByLabel('Filter by currency').selectOption('USD');
+  await page.getByLabel('Filter by relationship').selectOption({ label: 'USD ledger to Stripe' });
+  await expect(page.getByText('No records match these filters')).toBeVisible();
+  await page.getByLabel('Filter by relationship').selectOption({ label: 'USD payout to bank' });
+  const finding = page.getByRole('button', { name: 'Missing in bank' });
+  await finding.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Investigation', exact: true })).toBeFocused();
+  const sourceButton = page.getByRole('button', { name: /Inspect transaction #/ });
+  await sourceButton.press('Enter');
+  const source = page.getByRole('dialog', { name: /Source transaction #/ });
+  await expect(source).toContainText('193.90 USD');
+  await expect(source).toContainText('Northline Stripe');
+  await expect(source).toContainText('po_oc_2');
+  await expect(source.getByText('Source row')).toBeVisible();
+  await source.press('Escape');
+  await expect(sourceButton).toBeFocused();
+  await page.getByRole('button', { name: 'Close details' }).press('Enter');
+  await expect(finding).toBeFocused();
+  await finding.press('Enter');
+  const investigationAudit = await new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(investigationAudit.violations).toEqual([]);
   await page.getByRole('button', { name: 'Add note or assign' }).click();
   await d.getByLabel('Investigation note').fill('Processor payout is absent from the imported bank statement.');
   await d.getByRole('button', { name: 'Save investigation' }).click();
@@ -195,6 +282,9 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   const checkerContext = await browser.newContext({ baseURL: process.env.WORKBENCH_URL ?? 'http://127.0.0.1:8074' });
   const approval = await checkerContext.newPage();
   await signIn(approval, checker);
+  const { User: reviewer } = await (await approval.request.get('/api/v1/session')).json();
+  const blocked = await approval.request.post('/api/v1/entities', { headers: { ...headers, 'X-CSRF-Token': reviewer.CSRF }, data: { Label: 'Forbidden' } });
+  expect(blocked.status()).toBe(403);
   await nav(approval, 'Approvals');
   await approval.getByRole('button', { name: 'Journal', exact: true }).click();
   await approval.getByRole('button', { name: 'Approve', exact: true }).click();
@@ -255,6 +345,61 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   expect(verified.Sequence).toBeGreaterThan(0);
   expect(verified.Hash).toMatch(/^[a-f0-9]{64}$/);
   await nav(page, 'Import workbench');
+  const chain = await (await approval.request.get('/api/v1/audit/verify')).json();
+  expect(chain.checkpoint.Hash).toBe(verified.Hash);
+  execFileSync(verifier, ['verify','--checkpoint',chain.checkpoint.Hash,destination]);
+  const additional = {
+    activity: reports.activity.split('\n')[0] + '\ntxn_fee,ch_fee,,charge,USD,100.00,3.45,96.55,2026-01-18,2026-01-22,po_fee\n',
+    payouts: reports.payouts.split('\n')[0] + '\npo_fee,trace_shared,2026-01-22,USD,96.55,1,c_fee\n',
+    bank: 'transaction_id,reference,posting_date,value_date,amount,currency\nbank_A,trace_shared,2026-01-22,2026-01-22,96.55,USD\nbank_B,trace_shared,2026-01-22,2026-01-22,96.55,USD\n',
+    ledger: reports.ledger.split('\n').slice(0,3).join('\n').replaceAll('oc_1','fee').replaceAll('01-04','01-18') + '\n',
+  };
+  await upload(page,'stripe_itemized','Northline Stripe','fee.csv',additional.activity);
+  await upload(page,'payout_control','Northline Stripe','batch.csv',additional.payouts);
+  await upload(page,'ledger_csv','USD clearing ledger','postings.csv',additional.ledger);
+  await upload(page,'bank_csv','Operations bank','deposits.csv',additional.bank);
+  await nav(page,'Reconciliation runs');
+  for (const name of ['USD ledger to Stripe','USD activity to payout','USD payout to bank']) {
+    const before = page.getByRole('row').filter({hasText:name});
+    await run(page,name,'2026-01-15');
+    await expect(before).toHaveCount(2);
+    await expect(before.first()).toContainText('Succeeded');
+  }
+  const read = async (path: string) => {
+    const response = await page.request.get('/api/v1/'+path);
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+  const events = (await read('events')).Items;
+  const exceptions = (await read('exceptions')).Items;
+  const payout = events.find(e => e.source_id==='po_fee');
+  const bank = events.find(e => e.source_id==='bank_A');
+  const ambiguous = exceptions.find(e => e.kind==='ambiguous_candidate' && e.evidence_id===payout.id);
+  expect(ambiguous.detail.Ambiguous).toBe(true);
+  expect(exceptions.find(e => e.kind==='fee_variance').units).toBe('25');
+  const legs = [{ EvidenceID:payout.id, Side:'left', Units:payout.units }, { EvidenceID:bank.id, Side:'right', Units:bank.units }];
+  await nav(page,'Exception queue');
+  await page.getByRole('searchbox').fill('po_fee');
+  await page.getByRole('button',{name:'Ambiguous candidate'}).click();
+  await page.getByRole('button',{name:'Propose manual match'}).click();
+  await d.getByLabel('Rationale').fill('Candidate A for review. Confirm the bank trace before any approval.');
+  await d.getByLabel('Allocation legs').fill(legs.map(l=>[l.EvidenceID,l.Side,l.Units].join(',')).join('\n'));
+  await d.getByRole('button',{name:'Propose manual match'}).click();
+  await expect(d).toHaveCount(0);
+  const replayDir = process.env.WORKBENCH_RECORDING;
+  if (replayDir) {
+    // Only the fixed test workspace can reach this point after a successful fresh bootstrap.
+    mkdirSync(replayDir, { recursive:true });
+    const list = async (resource: string) => (await read(resource)).Items;
+    const details = async (resource: string) => Promise.all((await list(resource)).map(item=>read(resource+'/'+item.id)));
+    const recording = { checkpoint: verified, events, exceptions: await details('exceptions'), runs: await list('runs'),
+      matches: await details('matches'), approvals: await details('approvals'), journal: await list('journal'), periods: await list('periods') };
+    expect(recording.approvals.some(a=>a.kind==='manual_match' && a.status==='pending')).toBe(true);
+    writeFileSync(replayDir+'/recording.json',JSON.stringify(recording,null,2)+'\n');
+    writeFileSync(replayDir+'/evidence.zip',readFileSync(destination));
+    for (const [key,body] of Object.entries(reports)) writeFileSync(replayDir+'/'+key+(key==='bank'?'.xml':'.csv'),body);
+  }
+  await nav(page, 'Import workbench');
   const earlier = reports.bank.replace('bank_fixture_statement', 'prior_statement').replace('>42<', '>41<')
     .replaceAll('2026-01-06', '2026-01-05').replaceAll('2026-01-07', '2026-01-06')
     .replace('100.00', '28.20').replace('171.80', '100.00')
@@ -288,6 +433,28 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   const again = info.outputPath('close-evidence-after-late-import.zip');
   await (await repeatDownload).saveAs(again);
   expect(readFileSync(again)).toEqual(readFileSync(destination));
+  await nav(approval,'Approvals');
+  await approval.getByRole('button',{name:'Manual match',exact:true}).click();
+  await expect(approval.getByRole('table',{name:'Proposed legs'})).toContainText('bank_A');
+
+  await nav(page,'Import workbench');
+  const correction = 'transaction_id,reference,posting_date,value_date,amount,currency\nreview_deposit,incorrect,2026-03-04,2026-03-04,10.22,USD\n';
+  await upload(page,'bank_csv','Operations bank','original.csv',correction);
+  await upload(page,'bank_csv','Operations bank','corrected.csv',correction.replace('incorrect','corrected'));
+  await nav(page,'Exception queue');
+  await page.getByRole('button',{name:'Conflicting source record'}).click();
+  await page.getByRole('button',{name:'Propose reference correction'}).click();
+  await d.getByLabel('Rationale').fill('Independent re-export supplies the corrected deposit reference.');
+  await d.getByRole('button',{name:'Propose reference correction'}).click();
+  await expect(d).toHaveCount(0);
+  await approval.reload();
+  await approval.getByRole('button',{name:'Bank reference',exact:true}).click();
+  await expect(approval.getByRole('heading',{name:'Bank reference review'})).toBeVisible();
+  await approval.getByRole('button',{name:'Approve',exact:true}).click();
+  await approvalDialog.getByLabel('Rationale').fill('Both source amounts and the booking date agree.');
+  await approvalDialog.getByRole('button',{name:'Approve decision'}).click();
+  await expect(approvalDialog).toHaveCount(0);
+  await expect(approval.getByRole('row').filter({hasText:'Bank reference'})).toContainText('Approved');
   await checkerContext.close();
 
   await nav(page, 'Close overview');

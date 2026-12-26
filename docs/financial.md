@@ -6,7 +6,7 @@ The domain stores signed minor units in `int64` and exposes these amounts as JSO
 
 Ledger-to-activity runs and their replays check fees against the effective processor-account and currency policy visible at the audit cutoff. Captures require a schedule. Refunds and failed-refund reversals use configured event-specific schedules. Separate dispute fee movements support a flat fee or credit compared against the signed balance movement. An omitted optional schedule leaves that event unchecked. A fee posted as a debit is positive in a fee comparison, and a fee credit is negative. Variance findings record the policy version and both signed amounts. The older Stripe partial-capture reversal category is excluded from refund fee schedules. [Stripe reporting categories](https://docs.stripe.com/reports/reporting-categories)
 
-Imports retain a digest, source scope, identifiers, original financial category, source dates, row position, fingerprint and sanitized canonical amounts. File deduplication applies within a source account. Record identity applies within a source namespace and source account. A conflicting record is quarantined with its own evidence row and diagnostic, and the original remains readable. Corrections require further investigation.
+Imports retain a digest, source scope, identifiers, original financial category, source dates, row position, fingerprint and sanitized canonical amounts. File deduplication applies within a source account. Record identity applies within a source namespace and source account. A conflicting record is quarantined with its own evidence row and diagnostic, and the original remains readable. For an eligible bank reference conflict, follow the review procedure below.
 
 ## Reconciliation decisions
 
@@ -30,11 +30,36 @@ A close needs evidence, a covering run at a current cutoff, and no open findings
 
 A recognized payout failure or reversal is linked by processor account, currency, and payout identifier. Settlement runs consider terminal records known at their cutoff, including records dated beyond the matching window. The record raises a review finding on eligible in-period settlement evidence, including allocations already in place. Ledger-to-activity runs continue to recognize the underlying processor activity. A later terminal record makes earlier settlement runs stale for open periods. A terminal record linked to a closed settlement period appears as late evidence while the original snapshot and its allocations remain available for audit.
 
+## Reviewed corrections and policy
+
+A second bank CSV may reuse a transaction ID with a different remittance reference. Confirm it to quarantine the conflict. Inspect Conflicting source record in the exception queue. Compare the original and replacement, effective date, affected run and period identifiers. Direct date-range intersections are listed. Runs with expanded candidate windows may also need review.
+
+For a reference-only change with identical other canonical fields, choose Propose reference correction. Explain the source of the correction. An independent approver reviews it. First reverse any active allocation or journal against the original and reopen affected closed periods through separate decisions. The checker revalidates these conditions. The new reference takes effect at approval for subsequent bank matching. The original and quarantined rows remain unchanged. Rerun the affected relationship before close. Replaying an earlier cutoff preserves the old reference. A search containing an unsettled bank identity conflict fails conservatively until independent review. Only one change per original record is supported. There is no general amount, date, currency or account replacement.
+
+Administrators can add an Approval policy for a particular proposal kind. The latest version at decision time requires either a named active approver or any active approver. This also affects pending proposals. Changing a role cannot authorize self-approval. If the named approver becomes unavailable, record another version before deciding. No threshold removes independent review. Exact pairs only disables normalized references and subset searches for ledger and bank stages. Activity-to-payout still requires attribution and an independent item count. The automatic monetary tolerance remains zero. Use reviewed adjustments to document variances.
+
+## Close controls
+
+Pending actions in scope, including reversal requests, prevent close. A pending relationship proposal may conservatively block other dates in that relationship. The preparer cannot close their own period. For included camt batches, a booked continuity mismatch, known overlap, repeated identifier or sequence, reporting gap or inconsistent consecutive sequence is a blocker. Unavailable controls, such as a first statement without a predecessor, are reported separately. Verify report coverage outside the tool. After an independently approved reopening, prepare and close again to append a new snapshot. Earlier archives remain downloadable.
+
 ## Known limitations
 
-- [Statement continuity](formats.md#statement-continuity) compares booked balances for supported adjacent camt.053 statements. It creates no findings, allocations, approvals or close requirements. CSV balance controls remain unavailable. Settlement cutoffs and holiday retrieval are outside the calendar model. Close verification does not certify external report coverage.
+- [Statement continuity](formats.md#statement-continuity) compares booked balances for supported adjacent camt.053 statements. The live review is read-only. Close independently checks the included statement batches. See [report controls](report-controls.md) for Stripe comparisons. CSV balance controls remain unavailable. Settlement cutoffs and holiday retrieval are outside the calendar model. Close verification does not certify external report coverage.
 - Fee schedules cover the normalized categories and amount bases described above. Tiered schedules and dedicated payment lifecycle progression remain unavailable. FX reconciliation is outside the supported automatic scope.
-- Exception history includes investigation notes and immutable run findings. There is no complete projection-rebuild tool, supersession workflow for source corrections, or approval threshold configuration.
+- Exception history includes investigation notes and immutable run findings. Full historical projection rebuilding, general supersession and amount-based approver routing remain unsupported.
 - Replay compares baseline and alternative decisions at a shared cutoff. It counts all changed evidence and includes the first 2,000 differences in the JSON report. A complete historical workspace projection and cross-period restatement remain outside the replay interface.
 - The audit verifier checks bundle integrity relationships and match conservation. It does not independently certify a provider export or author identity.
-- Large imports use a bounded in-memory sanitized preview and a single confirmation transaction. A run accepts up to 200,000 evidence records in the expanded scope. The million-row measurements exercise only the in-memory parsers and solver. Large end-to-end performance targets remain unverified.
+- Large imports use a bounded in-memory sanitized preview and a single confirmation transaction. A run accepts up to 200,000 evidence records in the expanded scope. The million-row measurements exercise only the in-memory parsers and solver. The largest exercised full database fixture contained 16,800 captures.
+
+
+## Journal admission and reviewed periods
+
+Within an incoming source journal and currency, remove equal posting identities and detect conflicts before summing newly admissible postings. If the new postings fail to balance, quarantine them together. An already accepted posting cannot fund a second posting. Old evidence is immutable. Review existing balances imported with earlier versions before relying on them.
+
+A proposed journal must identify a concrete exception and match its underlying currency and exposure. The checker revalidates the current finding before recording a decision. A fee variance and unmatched principal are separate exposures. Manual matches require valid legs and sufficient remaining capacity. Protected closed-period evidence cannot be changed through another relationship sharing that allocation stage. Compensating entries remain immutable.
+
+A re-export can link to previously imported postings. A statement control failure on that new file can block the original period, even when it introduced no new postings. Earlier versions did not store complete membership for historical duplicates. When membership cannot be established, an open import-wide finding from such a file is treated conservatively for that account. The upgrade does not recalculate old closed snapshots. New close bundles include related repeated imports, shared-stage contributing matches and attached report controls known at that close.
+
+New parsed reports retain a normalization version and a SHA-256 digest of the supplied parser profile. This distinguishes the source file hash from the settings used to interpret it. Version 2 includes explicit handling for local Stripe creation timestamps. Old rows are not relabeled. Keep the original mapping settings in your controlled import procedures if you need to reproduce them.
+
+Before upgrading an existing database, run the [historical journal preflight](legacy-journals.md). Migration 009 preserves historical snapshots and blocks new closes that include an affected posting.

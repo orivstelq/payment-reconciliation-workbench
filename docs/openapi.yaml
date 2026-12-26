@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Payment Reconciliation Workbench
-  version: 0.1.0-dev
+  version: 1.0.0
   description: >
     Same-origin local API. Amounts in minor units are JSON strings.
     Settings writes require administrators. Financial makers require an
@@ -81,6 +81,8 @@ paths:
         - {name: account, in: query, required: true, schema: {type: integer, minimum: 1}}
         - {name: format, in: query, required: true, schema: {$ref: '#/components/schemas/Format'}}
         - {name: options, in: query, schema: {type: string}, description: Serialized JSON profile with Format, Columns, DateLayout, and TimeZone}
+        - {name: control_from, in: query, schema: {type: string, format: date}, description: Inclusive UTC start date required with an optional Stripe summary}
+        - {name: control_to, in: query, schema: {type: string, format: date}, description: Exclusive UTC end date required with an optional Stripe summary}
       requestBody:
         required: true
         content:
@@ -90,8 +92,9 @@ paths:
               required: [file]
               properties:
                 file: {type: string, format: binary}
+                summary: {type: string, format: binary, description: Optional Stripe reconciliation summary CSV supplied after the itemized file}
       responses:
-        '200': {description: Preview token, duplicate batch ID if found, sanitized sample, and row diagnostics}
+        '200': {description: Preview token, duplicate batch ID if found, sanitized sample, diagnostics and optional StripeControl with status, scope, digests and per-category totals}
         '400': {$ref: '#/components/responses/Error'}
         '413': {$ref: '#/components/responses/Error'}
   /imports/preview/{token}:
@@ -173,7 +176,7 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/ID'}
       responses:
-        '200': {description: Current period state and blocker list}
+        '200': {description: 'State and Blockers with Evidence, CurrentRun, Exceptions, SourceIssues, Unreviewed, Reviewed, Pending, Late, Statements and Unavailable counts or flags for open and prepared periods'}
   /replay:
     post:
       summary: Run an isolated baseline replay and optional alternative
@@ -242,6 +245,7 @@ paths:
                     Current: {$ref: '#/components/schemas/Statement'}
                     Previous: {$ref: '#/components/schemas/Statement'}
                     Status: {type: string, enum: [verified, mismatch, indeterminate]}
+                    Discrepancy: {type: boolean, description: Known sequence or period conflict}
                     Reason: {type: string}
                     Difference: {type: string, description: Opening minus previous closing in signed minor units}
         '400': {$ref: '#/components/responses/Error'}
@@ -272,6 +276,8 @@ paths:
         - {$ref: '#/components/parameters/After'}
         - {$ref: '#/components/parameters/Limit'}
         - {$ref: '#/components/parameters/Search'}
+        - {name: from, in: query, schema: {type: string, format: date}, description: Inclusive UTC effective or run start date for events / settlements / runs}
+        - {name: to, in: query, schema: {type: string, format: date}, description: Exclusive UTC upper bound for events / settlements / runs}
         - {name: status, in: query, schema: {type: string}}
         - {name: currency, in: query, schema: {type: string, pattern: '^[A-Z]{3}$'}}
         - {name: account, in: query, schema: {type: integer, minimum: 1}}
@@ -291,6 +297,11 @@ paths:
         Users accept Username, Password, and Role. The approvals collection
         accepts Kind, Rationale, and the applicable ExceptionID, RelationshipID,
         Currency, Debit, Credit, Amount, OriginalID, or Legs fields.
+        For a bank_reference proposal send ExceptionID of the conflicting bank CSV
+        and OriginalID of the authoritative evidence. The replacement comes from the conflict.
+        Administrators create approval-policies with Kind (journal, journal_reversal,
+        manual_match, match_reversal, reopen or bank_reference) and CheckerID
+        (positive active approver ID or zero for any independent approver).
       parameters:
         - {$ref: '#/components/parameters/CSRF'}
         - {$ref: '#/components/parameters/Idempotency'}
@@ -407,7 +418,7 @@ components:
             OpeningDate: {type: string}
             ClosingDate: {type: string}
     Resource:
-      enum: [entities, accounts, relationships, rules, fee-schedules, mapping-profiles, imports, events, settlements, runs, matches, exceptions, approvals, journal, periods, audit, users]
+      enum: [entities, accounts, approval-policies, relationships, rules, fee-schedules, mapping-profiles, imports, events, settlements, runs, matches, exceptions, approvals, journal, periods, audit, users]
     Credentials:
       type: object
       required: [Username, Password]
@@ -431,6 +442,7 @@ components:
       required: [WindowDays, MaxPool, MaxSubset, Budget]
       properties:
         WindowDays: {type: integer, minimum: 0, maximum: 60}
+        ExactOnly: {type: boolean, default: false, description: Disable normalization and grouped inference for ledger and bank matching}
         BusinessDays: {type: boolean, default: false}
         Holidays:
           type: array
