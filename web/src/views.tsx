@@ -1,3 +1,4 @@
+import { currencies } from './money';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, CheckCircle2, CircleAlert, Clock3, Download, FileCheck2, Landmark, ListChecks, Play, Plus, Radio, Scale, ShieldCheck, X } from 'lucide-react';
@@ -10,7 +11,7 @@ const asLabel = (key: string, title: string): Column => ({ key, title, render: r
 const idColumn: Column = { key: 'id', title: 'Record', mono: true, render: row => '#' + row.id };
 const stateColumn: Column = { key: 'status', title: 'State', render: status };
 const unitsColumn: Column = { key: 'units', title: 'Amount', mono: true, render: row => amount(row.units, row.currency) };
-const currencyOptions = ['USD', 'EUR', 'GBP', 'JPY', 'KWD', 'CAD', 'AUD', 'CHF', 'NZD', 'SEK', 'NOK', 'DKK', 'SGD', 'HKD', 'INR', 'BRL', 'MXN', 'PLN', 'CZK', 'HUF', 'KRW', 'CLP', 'ISK', 'IDR', 'AED', 'SAR', 'ZAR', 'CNY', 'TWD', 'BHD'].map(code => ({ value: code, label: code }));
+const currencyOptions = currencies.map(code => ({ value: code, label: code }));
 
 const columns: Record<string, Column[]> = {
   events: [{ key: 'source_id', title: 'Source identifier', mono: true, render: row => row.source_id ? text(row.source_id) : '#' + row.id },

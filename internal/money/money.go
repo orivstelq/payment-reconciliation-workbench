@@ -2,6 +2,8 @@
 package money
 
 import (
+	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -12,12 +14,15 @@ import (
 
 var ErrOverflow = errors.New("amount exceeds the signed 64-bit range")
 
-var exponents = map[string]int{
-	"USD": 2, "EUR": 2, "GBP": 2, "JPY": 0, "KWD": 3, "BHD": 3,
-	"CAD": 2, "AUD": 2, "CHF": 2, "NZD": 2, "SEK": 2, "NOK": 2,
-	"DKK": 2, "SGD": 2, "HKD": 2, "INR": 2, "BRL": 2, "MXN": 2,
-	"PLN": 2, "CZK": 2, "HUF": 2, "KRW": 0, "CLP": 0, "ISK": 0,
-	"IDR": 2, "AED": 2, "SAR": 2, "ZAR": 2, "CNY": 2, "TWD": 2,
+//go:embed currencies.json
+var currencyData []byte
+
+var exponents map[string]int
+
+func init() {
+	if err := json.Unmarshal(currencyData, &exponents); err != nil {
+		panic(err)
+	}
 }
 
 type Amount struct {
@@ -94,7 +99,10 @@ func (a Amount) Add(b Amount) (Amount, error) {
 
 func Format(currency string, units int64) string {
 	digits := strconv.FormatInt(units, 10)
-	exponent, _ := Exponent(currency)
+	exponent, ok := Exponent(currency)
+	if !ok {
+		return digits + " minor units (unsupported currency)"
+	}
 	if exponent == 0 {
 		return digits
 	}

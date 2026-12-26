@@ -142,7 +142,10 @@ func Decide(ctx context.Context, tx pgx.Tx, checker, id int64, decision Decision
 	if decision.Approve {
 		switch input.Kind {
 		case "journal":
-			units, _ := money.Parse(input.Currency, input.Amount)
+			units, err := money.Parse(input.Currency, input.Amount)
+			if err != nil || units <= 0 || (input.JournalUnits != 0 && input.JournalUnits != units) {
+				return domain.ErrInvalid
+			}
 			if _, err := tx.Exec(ctx, `INSERT INTO journal(proposal_id,audit_seq,currency,debit,credit,units) VALUES($1,$2,$3,$4,$5,$6)`,
 				id, seq, input.Currency, input.Debit, input.Credit, units); err != nil {
 				return err
@@ -262,6 +265,21 @@ type PeriodCheck struct {
 	CurrentRun                                                                                       bool
 	State                                                                                            string
 	Blockers                                                                                         []string
+}
+
+// PeriodReadiness observes one snapshot without taking the financial write lock.
+// PreparePeriod and ClosePeriod recheck inside their serialized writes.
+func (s *Store) PeriodReadiness(ctx context.Context, id int64) (PeriodCheck, error) {
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return PeriodCheck{}, err
+	}
+	defer tx.Rollback(ctx)
+	check, _, err := CheckPeriod(ctx, tx, id)
+	if err != nil {
+		return PeriodCheck{}, err
+	}
+	return check, tx.Commit(ctx)
 }
 
 func CheckPeriod(ctx context.Context, q Queryer, id int64) (PeriodCheck, RunInput, error) {

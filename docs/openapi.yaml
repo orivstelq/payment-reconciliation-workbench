@@ -233,7 +233,7 @@ paths:
         - {$ref: '#/components/parameters/ID'}
       responses:
         '200':
-          description: Current continuity evidence, independent of close readiness
+          description: For included statements, a balance mismatch or a detected sequence discrepancy blocks close. Unavailable evidence alone does not. Matching balances do not prove report coverage.
           content:
             application/json:
               schema:

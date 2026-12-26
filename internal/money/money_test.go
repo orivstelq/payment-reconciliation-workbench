@@ -102,3 +102,16 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestCanonicalCurrencyFormatting(t *testing.T) {
+	if len(exponents) != 30 || Format("ZZZ", 123) != "123 minor units (unsupported currency)" {
+		t.Fatal("unknown currency must be explicit")
+	}
+	for code := range exponents {
+		for _, units := range []int64{math.MinInt64, 0, 123, math.MaxInt64} {
+			if got, err := Parse(code, Format(code, units)); err != nil || got != units {
+				t.Fatal(code, units, got, err)
+			}
+		}
+	}
+}

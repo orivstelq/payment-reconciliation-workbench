@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -162,20 +164,76 @@ var views = map[string]string{
 	"users": `SELECT id,username,role,active,created_at FROM app_user`,
 }
 
+// Only known view columns may enter predicates. A filter on an absent
+// column used to compare JSON null and must still return no rows.
+var listColumns = map[string][]string{
+	"approval-policies": {"status"},
+	"relationships":     {"currency"},
+	"rules":             {"relationship_id"},
+	"fee-schedules":     {"account_id", "currency"},
+	"mapping-profiles":  {"account_id"},
+	"imports":           {"account_id"},
+	"events":            {"account_id", "currency", "effective"},
+	"settlements":       {"account_id", "currency", "effective"},
+	"runs":              {"status", "currency", "relationship_id", "date_from"},
+	"matches":           {"status", "currency", "relationship_id"},
+	"exceptions":        {"status", "currency", "relationship_id"},
+	"approvals":         {"status", "relationship_id"},
+	"journal":           {"currency"},
+	"periods":           {"status", "relationship_id", "date_from"},
+}
+
+func listSQL(resource string, opt ListOptions) (string, []any) {
+	cols := listColumns[resource]
+	var args []any
+	bind := func(value any) string { args = append(args, value); return "$" + strconv.Itoa(len(args)) }
+	where := " WHERE true"
+	filter := func(column, op string, value any) {
+		if !slices.Contains(cols, column) {
+			where += " AND false"
+			return
+		}
+		where += " AND v." + column + op + bind(value)
+	}
+	if opt.After != 0 {
+		where += " AND v.id<" + bind(opt.After)
+	}
+	if opt.Status != "" {
+		filter("status", "=", opt.Status)
+	}
+	if opt.Currency != "" {
+		filter("currency", "=", opt.Currency)
+	}
+	if opt.Account != 0 {
+		filter("account_id", "=", opt.Account)
+	}
+	if opt.Relationship != 0 {
+		filter("relationship_id", "=", opt.Relationship)
+	}
+	date := "effective"
+	if slices.Contains(cols, "date_from") {
+		date = "date_from"
+	}
+	if opt.From != nil {
+		filter(date, ">=", *opt.From)
+	}
+	if opt.To != nil {
+		filter(date, "<", *opt.To)
+	}
+	// Free text intentionally includes nested values and keys in the response.
+	if opt.Query != "" {
+		where += " AND to_jsonb(v)::text ILIKE '%' || " + bind(opt.Query) + "::text || '%'"
+	}
+	query := "SELECT to_jsonb(v) FROM (" + views[resource] + ") v" + where + " ORDER BY v.id DESC LIMIT " + bind(opt.Limit)
+	return query, args
+}
+
 func (s *Store) List(ctx context.Context, resource string, opt ListOptions) ([]json.RawMessage, error) {
-	view, ok := views[resource]
-	if !ok {
+	if _, ok := views[resource]; !ok {
 		return nil, domain.ErrNotFound
 	}
-	return JSONRows(ctx, s.DB, `SELECT to_jsonb(v) FROM (`+view+`) v WHERE
- ($1::bigint=0 OR v.id<$1) AND ($2::text='' OR to_jsonb(v)::text ILIKE '%' || $2 || '%')
- AND ($3::text='' OR to_jsonb(v)->>'status'=$3)
- AND ($4::text='' OR to_jsonb(v)->>'currency'=$4)
- AND ($5::bigint=0 OR (to_jsonb(v)->>'account_id')::bigint=$5)
- AND ($6::bigint=0 OR (to_jsonb(v)->>'relationship_id')::bigint=$6)
- AND ($8::timestamptz IS NULL OR coalesce((to_jsonb(v)->>'effective')::timestamptz,(to_jsonb(v)->>'date_from')::timestamptz)>=$8)
- AND ($9::timestamptz IS NULL OR coalesce((to_jsonb(v)->>'effective')::timestamptz,(to_jsonb(v)->>'date_from')::timestamptz)<$9)
- ORDER BY v.id DESC LIMIT $7`, opt.After, opt.Query, opt.Status, opt.Currency, opt.Account, opt.Relationship, opt.Limit, opt.From, opt.To)
+	query, args := listSQL(resource, opt)
+	return JSONRows(ctx, s.DB, query, args...)
 }
 
 func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.RawMessage, error) {

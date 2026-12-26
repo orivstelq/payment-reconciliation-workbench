@@ -71,7 +71,7 @@ export function StatementContinuity({ accounts }: { accounts: Row[] }) {
   if (!banks.length) return null;
   return <section className="panel">
     <div className="panel-heading"><div><h2>Statement continuity</h2>
-      <p>Opening minus previous closing, by currency. Matching balances do not prove report coverage or affect close readiness.</p></div></div>
+      <p>Opening minus previous closing, by currency. For included statements, a balance mismatch or a detected sequence discrepancy blocks close. Unavailable evidence alone does not. Matching balances do not prove report coverage.</p></div></div>
     <div className="panel-body"><label className="field"><span>Bank account for continuity</span>
       <select value={account} onChange={event => setAccount(event.target.value)}>
         <option value="">Select a bank account…</option>
