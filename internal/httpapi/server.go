@@ -812,7 +812,8 @@ func (s *Server) journal(w http.ResponseWriter, r *http.Request, u auth.User) {
 }
 
 func csvField(s string) string {
-	if len(s) > 0 && strings.ContainsRune("=+-@\t\r\n", rune(s[0])) {
+	value := strings.TrimLeft(s, " \ufeff")
+	if len(value) > 0 && strings.ContainsRune("=+-@\t\r\n", rune(value[0])) {
 		return "'" + s
 	}
 	return s

@@ -186,7 +186,11 @@ func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.Raw
 	extra := "'{}'::jsonb"
 	switch resource {
 	case "approvals":
-		extra = `jsonb_build_object('source',(SELECT jsonb_build_object('source_id',e.source_id,'batch',e.import_id,'reference',e.reference,'units',e.net::text,'currency',e.currency)
+		extra = `jsonb_build_object('proposed_legs',(SELECT jsonb_agg(q) FROM (
+ SELECT e.id,e.currency,e.source_id,e.reference,l."Side" side,l."Units" units
+ FROM jsonb_to_recordset(coalesce(nullif(v.details->'Legs','null'),'[]')) l("EvidenceID" bigint,"Side" text,"Units" text)
+ JOIN evidence e ON e.id=l."EvidenceID" ORDER BY l."Side",e.id) q),
+ 'source',(SELECT jsonb_build_object('source_id',e.source_id,'batch',e.import_id,'reference',e.reference,'units',e.net::text,'currency',e.currency)
  FROM exception x JOIN evidence e ON e.id=x.evidence_id WHERE x.id=v.exception_id),
  'revision',(SELECT to_jsonb(b) FROM bank_revision b WHERE b.exception_id=v.exception_id))`
 	case "events":
@@ -224,7 +228,10 @@ func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.Raw
 	case "imports":
 		extra = `jsonb_build_object('report_controls',(SELECT coalesce(jsonb_agg(c.result ORDER BY c.id),'[]') FROM stripe_report_control c WHERE c.import_id=v.id))`
 	case "exceptions":
-		extra = `jsonb_build_object('notes',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
+		extra = `jsonb_build_object('candidates',(SELECT jsonb_agg(q) FROM (SELECT e.id,e.reference,e.source_id,e.currency,e.net::text units FROM evidence e
+ WHERE e.id IN (SELECT value::bigint FROM jsonb_array_elements_text(nullif(v.detail->'EvidenceIDs','null')))
+ AND e.id<>v.evidence_id AND e.currency=v.currency ORDER BY e.id LIMIT 60) q),
+ 'notes',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
    SELECT n.note,u.username actor,a.occurred_at FROM exception_note n JOIN audit_event a ON a.seq=n.audit_seq
    LEFT JOIN app_user u ON u.id=a.actor WHERE n.exception_id=v.id ORDER BY n.id DESC LIMIT 100) x),
    'evidence',(SELECT body FROM evidence WHERE id=v.evidence_id),
@@ -233,7 +240,8 @@ func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.Raw
     'runs',(SELECT jsonb_agg(j.id) FROM job j JOIN relationship r ON r.id=j.relationship_id WHERE r.right_id=b.account_id AND r.currency=b.currency AND j.date_from<=b.effective AND j.date_to>b.effective))
     FROM bank_revision b WHERE b.exception_id=v.id))`
 	case "periods":
-		extra = `jsonb_build_object('snapshot',(SELECT body FROM close_snapshot WHERE id=v.snapshot_id))`
+		extra = `jsonb_build_object('snapshots',(SELECT jsonb_agg(jsonb_build_object('id',id,'cutoff',cutoff,'sequence',audit_seq) ORDER BY id DESC) FROM close_snapshot WHERE period_id=v.id),
+ 'snapshot',(SELECT body FROM close_snapshot WHERE id=v.snapshot_id))`
 	}
 	var raw json.RawMessage
 	err := s.DB.QueryRow(ctx, `SELECT to_jsonb(v)||`+extra+` FROM (`+view+`) v WHERE id=$1`, id).Scan(&raw)

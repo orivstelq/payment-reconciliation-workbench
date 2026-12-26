@@ -72,6 +72,13 @@ export function Overview({ user }: { user: User }) {
     { title: 'Active runs', value: Totals.active_jobs, icon: Radio, link: 'runs', note: 'Queued or running' },
   ];
   return <div className="stack">
+    {Totals.imports === 0 && user.Role === 'administrator' && <section className="panel panel-body">
+      <h2>First reconciliation</h2>
+      <ol><li><a href="#/users">Create an independent approver</a> for decisions and close.</li>
+      <li><a href="#/accounts">Add the entity and source accounts</a>, then configure a relationship per stage and currency and the capture fee contract.</li>
+      <li><a href="#/imports">Preview and confirm each report</a>. Use the optional sample files only in a disposable workspace.</li>
+      <li><a href="#/runs">Start the three runs</a> for the same reporting interval, in ledger, payout and bank order.</li></ol>
+    </section>}
     <div className="metrics">{metrics.map(({ title, value, icon: Icon, link, note }) => <a href={'#/' + link} className="metric" key={title}>
       <div className="metric-label"><Icon size={17} strokeWidth={1.65} />{title}</div><strong>{new Intl.NumberFormat().format(value ?? 0)}</strong><p>{note}</p>
     </a>)}</div>
@@ -282,10 +289,12 @@ function ExceptionFinding({ row }: { row: Row }) {
   return <>
     <section className="inset"><h3>Source evidence</h3>
       {evidenceID !== null ? <>
-        <Properties data={{ 'Source identifier': row.source_id, 'Event type': label(row.category), 'Net amount': amount(row.units, row.currency) }} />
+        <Properties data={{ 'Source identifier': row.source_id, 'Event type': label(row.category), 'Net amount': amount(nested(row.evidence).Net, row.currency) }} />
         <button className="button" onClick={() => setSourceOpen(true)}>Inspect transaction #{evidenceID}</button>
       </> : <p>{row.import_id ? 'Linked to import batch #' + row.import_id + '. No individual transaction is linked.' : 'No source transaction or import batch is linked.'}</p>}
     </section>
+    {row.kind === 'fee_variance' && <section className="inset"><h3>Processing fee</h3><Properties data={{Observed:trace.LeftAmount,Contract:trace.RightAmount,Difference:amount(row.units,row.currency)}} /></section>}
+    <MiniTable title="Related evidence in trace" value={row.candidates} columns={[idColumn,{key:'source_id',title:'Source'},{key:'reference',title:'Reference'},unitsColumn]} />
     <details className="record-properties"><summary>Finding details</summary><Properties data={trace} /></details>
     {sourceOpen && <Dialog title={'Source transaction #' + evidenceID} close={() => setSourceOpen(false)}>
       {evidence.isPending ? <Busy /> : evidence.error ? <ErrorLine error={evidence.error} /> : source && <Properties data={{
@@ -333,18 +342,18 @@ function Inspector({ resource, row, user, save }: { resource: string; row: Row; 
       <MiniTable title="Stage capacity" value={row.capacity} columns={[{key:'label',title:'Relationship'}, ...['allocated','remaining'].map(key => ({key,title:label(key),mono:true,render:(item:Row) => amount(item[key],row.currency)}))]} />
       <MiniTable title="Allocation history" value={row.history} columns={[idColumn,asLabel('method','Method'),{...unitsColumn,render:item=>amount(item.units,row.currency)},{key:'reversed_at',title:'Reversal sequence'}]} />
     </>}
-    {resource === 'periods' && checklist && <section className="inset"><h3>Close controls</h3><Properties data={checklist} /><p>Unavailable continuity includes first statements. A zero statement count means no camt controls were checked. Confirm source coverage separately.</p></section>}
+    {resource === 'periods' && checklist && <section className="inset"><h3>Close controls</h3><Properties data={{'Evidence records':checklist.Evidence,'Current covering run':checklist.CurrentRun,'Open exceptions':checklist.Exceptions,'Open import issues':checklist.SourceIssues,'Unreviewed balances':checklist.Unreviewed,'Reviewed balances':checklist.Reviewed,'Pending decisions':checklist.Pending,'Late findings':checklist.Late,'Statements checked':checklist.Statements,'Continuity unavailable':checklist.Unavailable}} /><p>Unavailable continuity includes first statements. A zero statement count means no camt controls were checked. Confirm source coverage separately.</p></section>}
     {resource === 'events' && <MiniTable title="Lifecycle evidence" value={row.related_events}
       columns={[{ key: 'source_id', title: 'Source identifier' }, asLabel('category', 'Category'), dateColumn('effective', 'Effective date'),
         { key: 'units', title: 'Amount', render: leg => amount(leg.units, row.currency) }]} />}
-    {resource === 'approvals' && <div className="inset"><h3>Proposed decision</h3><p>{text(row.rationale)}</p><Properties data={details} />{Boolean(row.source) && <><h3>Source evidence</h3><Properties data={nested(row.source)} /></>}</div>}
+    {resource === 'approvals' && <div className="inset"><h3>Proposed decision</h3><p>{text(row.rationale)}</p><MiniTable title="Proposed legs" value={row.proposed_legs} columns={[idColumn,asLabel('side','Side'),{key:'source_id',title:'Source'},unitsColumn]} /><Properties data={details} />{Boolean(row.source) && <><h3>Source evidence</h3><Properties data={nested(row.source)} /></>}</div>}
     {resource === 'journal' && <div className="inset"><h3>Balanced posting</h3><Properties data={{ Debit: row.debit, Credit: row.credit, Amount: amount(row.units, row.currency), Reversal: row.reversal_of }} /></div>}
     <details className="record-properties" open={resource === 'events' || resource === 'audit' || resource === 'runs'}>
       <summary>Record fields</summary>
-      <Properties data={row} filter={Object.keys(row).filter(key => !['items', 'legs', 'notes', 'trace', 'bank_allocations', 'related_events', 'snapshot'].includes(key))} />
+      <Properties data={row} filter={Object.keys(row).filter(key => !['items', 'legs', 'candidates', 'revision', 'snapshots', 'proposed_legs', 'notes', 'trace', 'bank_allocations', 'related_events', 'snapshot'].includes(key))} />
     </details>
     {resource === 'runs' && row.error ? <div className="notice danger">{text(row.error)}</div> : null}
-    <ErrorLine error={error} />{message && <div className="notice success" role="status">{message}</div>}
+    <ErrorLine error={error} />{message && <div className={rows(checklist?.Blockers).length ? 'notice danger':'notice success'} role="status">{message}</div>}
     <div className="detail-actions">
       {resource === 'runs' && operators && ['queued', 'running'].includes(String(row.status)) && <button className="button" disabled={working} onClick={() => call('runs/' + id + '/cancel')}>Cancel run</button>}
       {resource === 'exceptions' && operators && <><button className="button" onClick={() => setAction('investigate')}>Add note or assign</button>
@@ -368,6 +377,7 @@ function Inspector({ resource, row, user, save }: { resource: string; row: Row; 
       </>}
       {resource === 'users' && row.id !== user.ID && <button className="button" onClick={() => setAction('access')}>Change access</button>}
     </div>
+    {resource === 'periods' && rows(row.snapshots).length > 1 && <section className="inset"><h3>Prior snapshots</h3>{rows(row.snapshots).slice(1).map(s=><p key={s.id}><a href={'/api/v1/evidence-bundles/'+s.id}>Snapshot #{s.id} · checkpoint {text(s.sequence)}</a></p>)}</section>}
     {resource === 'periods' && Boolean(row.snapshot_id) && <p className="muted" id={'export-scope-' + id}>The bundle includes this period’s snapshot and the workspace audit history through its close checkpoint.</p>}
     {action && <DecisionDialog kind={action} row={row} close={() => setAction('')} save={save} />}
   </div>;

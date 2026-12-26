@@ -241,6 +241,13 @@ func checkSnapshot(raw []byte, events []Event) (snapshotModel, error) {
 		return s, errors.New("unsupported snapshot schema")
 	}
 	if s.Schema == 2 {
+		proposals := make(map[int64]int, len(s.Proposals))
+		for i, p := range s.Proposals {
+			if p.ID < 1 || proposals[p.ID] != 0 || p.Sequence < 1 || p.Sequence > s.Cutoff || p.Sequence >= int64(len(events)) || events[p.Sequence-1].Actor != p.Maker || events[p.Sequence-1].Action != "decision.proposed" {
+				return s, errors.New("invalid maker or proposal")
+			}
+			proposals[p.ID] = i + 1
+		}
 		approved := map[int64]bool{}
 		for _, a := range s.Approvals {
 			if a.Proposal < 1 || approved[a.Proposal] || a.Checker == a.Maker || a.Sequence < 2 || a.Sequence > s.Cutoff || a.Sequence >= int64(len(events)) {
@@ -255,18 +262,13 @@ func checkSnapshot(raw []byte, events []Event) (snapshotModel, error) {
 			if event.Action != "decision.checked" || event.Actor != a.Checker || json.Unmarshal(event.Payload, &d) != nil || d.Proposal != a.Proposal || d.Approved != a.Approved {
 				return s, errors.New("approval differs from audit decision")
 			}
-			found := false
-			for _, p := range s.Proposals {
-				if p.ID != a.Proposal {
-					continue
-				}
-				if found || p.Kind != d.Kind || p.Maker != a.Maker || p.Sequence < 1 || p.Sequence >= a.Sequence || events[p.Sequence-1].Actor != p.Maker || events[p.Sequence-1].Action != "decision.proposed" {
-					return s, errors.New("invalid maker or decision order")
-				}
-				found = true
-			}
-			if !found {
+			index := proposals[a.Proposal]
+			if index == 0 {
 				return s, errors.New("missing proposal")
+			}
+			p := s.Proposals[index-1]
+			if p.Kind != d.Kind || p.Maker != a.Maker || p.Sequence >= a.Sequence {
+				return s, errors.New("invalid maker or decision order")
 			}
 			approved[a.Proposal] = true
 		}

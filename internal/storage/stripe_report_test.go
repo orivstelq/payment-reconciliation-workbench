@@ -206,6 +206,29 @@ func TestPostgresStripeLateControlAndHistory(t *testing.T) {
 	confirmStripeReport(t, s, "too-many", true)
 	stageStripeReport(t, s, "same-at-cap", stripeFile, stripeSummary, 1)
 	confirmStripeReport(t, s, "same-at-cap", false)
+	reopen, err := proposeForTest(t, s, ProposalInput{Kind: "reopen", OriginalID: period})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := decideForTest(t, s, reopen, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx pgx.Tx) error {
+		if _, err := PreparePeriod(ctx, tx, 1, period); err != nil {
+			return err
+		}
+		if _, err := ClosePeriod(ctx, tx, 1, period); !errors.Is(err, domain.ErrForbidden) {
+			t.Fatal("preparer closed own period", err)
+		}
+		_, err := ClosePeriod(ctx, tx, 2, period)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := s.DB.QueryRow(ctx, "SELECT count(*) FROM close_snapshot WHERE period_id=$1", period).Scan(&count); err != nil || count != 2 {
+		t.Fatal(err, count)
+	}
 	oldBundle, err := s.EvidenceBundle(ctx, snapshot)
 	if err != nil || !bytes.Equal(bundle, oldBundle) {
 		t.Fatal("late control changed an existing close bundle", err)

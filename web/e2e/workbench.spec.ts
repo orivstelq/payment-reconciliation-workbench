@@ -433,6 +433,28 @@ test('real import, match, approval, reversal, replay and close workflow', async 
   const again = info.outputPath('close-evidence-after-late-import.zip');
   await (await repeatDownload).saveAs(again);
   expect(readFileSync(again)).toEqual(readFileSync(destination));
+  await nav(approval,'Approvals');
+  await approval.getByRole('button',{name:'Manual match',exact:true}).click();
+  await expect(approval.getByRole('table',{name:'Proposed legs'})).toContainText('bank_A');
+
+  await nav(page,'Import workbench');
+  const correction = 'transaction_id,reference,posting_date,value_date,amount,currency\nreview_deposit,incorrect,2026-03-04,2026-03-04,10.22,USD\n';
+  await upload(page,'bank_csv','Operations bank','original.csv',correction);
+  await upload(page,'bank_csv','Operations bank','corrected.csv',correction.replace('incorrect','corrected'));
+  await nav(page,'Exception queue');
+  await page.getByRole('button',{name:'Conflicting source record'}).click();
+  await page.getByRole('button',{name:'Propose reference correction'}).click();
+  await d.getByLabel('Rationale').fill('Independent re-export supplies the corrected deposit reference.');
+  await d.getByRole('button',{name:'Propose reference correction'}).click();
+  await expect(d).toHaveCount(0);
+  await approval.reload();
+  await approval.getByRole('button',{name:'Bank reference',exact:true}).click();
+  await expect(approval.getByRole('heading',{name:'Bank reference review'})).toBeVisible();
+  await approval.getByRole('button',{name:'Approve',exact:true}).click();
+  await approvalDialog.getByLabel('Rationale').fill('Both source amounts and the booking date agree.');
+  await approvalDialog.getByRole('button',{name:'Approve decision'}).click();
+  await expect(approvalDialog).toHaveCount(0);
+  await expect(approval.getByRole('row').filter({hasText:'Bank reference'})).toContainText('Approved');
   await checkerContext.close();
 
   await nav(page, 'Close overview');
