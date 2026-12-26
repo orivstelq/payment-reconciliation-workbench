@@ -33,9 +33,9 @@ func collectClose(ctx context.Context, q Queryer, id int64, input RunInput) (jso
     OR (evidence_id IS NULL AND relationship_id IS NULL AND import_id IN(SELECT import_id FROM sources))),
   p AS (SELECT p.* FROM proposal p WHERE p.relationship_id=$1 OR p.exception_id IN (SELECT id FROM x)),
   document AS MATERIALIZED (
- SELECT jsonb_build_object('period',$4::bigint,'relationship',$1::bigint,'cutoff',$5::bigint,'from',$2::timestamptz,'to',$3::timestamptz,
+ SELECT jsonb_build_object('schema_version',2,'period',$4::bigint,'relationship',$1::bigint,'cutoff',$5::bigint,'from',$2::timestamptz,'to',$3::timestamptz,
   'imports',(SELECT coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(v)) ORDER BY v.id),'[]') FROM (
-    SELECT id,account_id,format,digest,audit_seq,result#>'{Report,BalanceChecks}' balance_checks,result#>'{Report,NormalizationVersion}' normalization_version,result#>'{Report,ProfileSHA256}' profile_sha256
+    SELECT id,account_id,format,digest,audit_seq,result#>'{Report,StatementSources}' statement_sources,result#>'{Report,BalanceChecks}' balance_checks,result#>'{Report,NormalizationVersion}' normalization_version,result#>'{Report,ProfileSHA256}' profile_sha256
     FROM import_batch WHERE id IN(SELECT import_id FROM sources)) v),
   'report_controls',(SELECT coalesce(jsonb_agg(c ORDER BY c.id),'[]') FROM stripe_report_control c WHERE c.import_id IN(SELECT import_id FROM sources)),
   'repeat_membership',(SELECT coalesce(jsonb_agg(i ORDER BY i.import_id,i.evidence_id),'[]') FROM import_repeat i WHERE i.evidence_id IN(SELECT id FROM e2)),
@@ -46,8 +46,10 @@ func collectClose(ctx context.Context, q Queryer, id int64, input RunInput) (jso
     FROM allocation a WHERE a.match_id IN(SELECT id FROM g)) v),
   'unallocated_evidence',(SELECT coalesce(jsonb_agg(v ORDER BY v.evidence_id),'[]') FROM (
     SELECT evidence_id,currency,side,units::text,review_entry_id FROM close_unallocated($1,$2,$3)) v),
-  'evidence',(SELECT coalesce(jsonb_agg(v ORDER BY v.id),'[]') FROM (SELECT id,import_id,account_id,category,currency,net::text,source_id,audit_seq FROM e2) v),
+  'evidence',(SELECT coalesce(jsonb_agg(v ORDER BY v.id),'[]') FROM (SELECT id,import_id,account_id,category,currency,reference,gross::text,net::text,source_id,audit_seq FROM e2) v),
   'exceptions',(SELECT coalesce(jsonb_agg(x ORDER BY x.id),'[]') FROM x),
+  'corrections',(SELECT coalesce(jsonb_agg(c ORDER BY c.audit_seq),'[]') FROM reference_correction c WHERE c.evidence_id IN(SELECT id FROM e2)),
+  'proposals',(SELECT coalesce(jsonb_agg(p ORDER BY p.id),'[]') FROM p),
   'approvals',(SELECT coalesce(jsonb_agg(v ORDER BY v.proposal_id),'[]') FROM approval v JOIN p ON p.id=v.proposal_id),
   'journal',(SELECT coalesce(jsonb_agg(v ORDER BY v.id),'[]') FROM (SELECT j.id,j.proposal_id,j.debit,j.credit,j.currency,j.units::text,j.reversal_of
    FROM journal j JOIN p ON p.id=j.proposal_id) v),

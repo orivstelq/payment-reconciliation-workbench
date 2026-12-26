@@ -90,6 +90,14 @@ func Decide(ctx context.Context, tx pgx.Tx, checker, id int64, decision Decision
 	if maker == checker {
 		return domain.ErrForbidden
 	}
+	var permitted bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_user WHERE id=$1 AND active AND role='approver')
+ AND coalesce((SELECT checker=$1 FROM approval_policy WHERE kind=$2 ORDER BY id DESC LIMIT 1),true)`, checker, input.Kind).Scan(&permitted); err != nil {
+		return err
+	}
+	if !permitted {
+		return domain.ErrForbidden
+	}
 	if prior {
 		return domain.ErrConflict
 	}
@@ -178,7 +186,7 @@ func Decide(ctx context.Context, tx pgx.Tx, checker, id int64, decision Decision
 	}
 	if input.ExceptionID > 0 {
 		status := "open"
-		if decision.Approve && input.Kind == "journal" {
+		if decision.Approve && (input.Kind == "journal" || input.Kind == "bank_reference") {
 			status = "resolved"
 		}
 		if decision.Approve && input.Kind == "manual_match" {
@@ -250,8 +258,10 @@ func NewPeriod(ctx context.Context, tx pgx.Tx, actor int64, input RunInput) (int
 }
 
 type PeriodCheck struct {
-	State    string
-	Blockers []string
+	Evidence, Exceptions, SourceIssues, Unreviewed, Pending, Reviewed, Late, Statements, Unavailable int
+	CurrentRun                                                                                       bool
+	State                                                                                            string
+	Blockers                                                                                         []string
 }
 
 func CheckPeriod(ctx context.Context, q Queryer, id int64) (PeriodCheck, RunInput, error) {
@@ -286,6 +296,7 @@ func CheckPeriod(ctx context.Context, q Queryer, id int64) (PeriodCheck, RunInpu
   EXISTS(SELECT 1 FROM job WHERE relationship_id=$1 AND state='succeeded' AND date_from<=$2 AND date_to>=$3
     AND cutoff>=greatest(
       (SELECT coalesce(max(audit_seq),0) FROM scope),
+      (SELECT coalesce(max(c.audit_seq),0) FROM reference_correction c JOIN scope s ON s.id=c.evidence_id),
       (SELECT coalesce(max(f.audit_seq),0) FROM scope s JOIN evidence f
        ON f.account_id=s.account_id AND f.currency=s.currency AND f.payout=s.payout
        WHERE s.kind<>'ledger_activity' AND s.payout<>'' AND f.payout<>'' AND f.category IN ('payout_failed','payout_reversed') AND NOT f.quarantined),
@@ -298,6 +309,54 @@ func CheckPeriod(ctx context.Context, q Queryer, id int64) (PeriodCheck, RunInpu
 		input.RelationshipID, input.From, input.To).Scan(&evidence, &exceptions, &importIssues, &unreviewed, &legacyImbalance, &run)
 	if err != nil {
 		return check, input, err
+	}
+	check.Evidence, check.Exceptions, check.SourceIssues, check.Unreviewed, check.CurrentRun = evidence, exceptions, importIssues, unreviewed, run
+	var bank int64
+	var currency string
+	var batches []int64
+	err = q.QueryRow(ctx, `WITH scope AS (
+ SELECT e.* FROM evidence e JOIN relationship r ON r.id=$1 AND e.account_id IN (r.left_id,r.right_id)
+ AND e.currency=r.currency WHERE e.effective >= $2 AND e.effective < $3)
+ SELECT CASE WHEN r.kind='payout_bank' THEN r.right_id ELSE 0 END,r.currency,
+ ARRAY(SELECT import_id FROM scope UNION SELECT i.import_id FROM import_repeat i JOIN scope s ON s.id=i.evidence_id),
+ (SELECT count(*) FROM proposal p LEFT JOIN exception x ON x.id=p.exception_id
+ WHERE NOT EXISTS(SELECT 1 FROM approval a WHERE a.proposal_id=p.id)
+ AND (x.evidence_id IN (SELECT id FROM scope) OR p.relationship_id=r.id
+ OR (p.kind='match_reversal' AND EXISTS(SELECT 1 FROM allocation a JOIN scope s ON s.id=a.evidence_id WHERE a.match_id=(p.details->>'OriginalID')::bigint))
+ OR (p.kind='journal_reversal' AND EXISTS(SELECT 1 FROM journal j JOIN proposal m ON m.id=j.proposal_id JOIN exception y ON y.id=m.exception_id
+ JOIN scope s ON s.id=y.evidence_id WHERE j.id=(p.details->>'OriginalID')::bigint))
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements(coalesce(nullif(p.details->'Legs','null'),'[]')) leg
+ JOIN scope s ON s.id=(leg->>'EvidenceID')::bigint))),
+ (SELECT count(*) FROM close_unallocated($1,$2,$3) WHERE review_entry_id IS NOT NULL),
+ (SELECT count(*) FROM exception x JOIN scope s ON s.id=x.evidence_id WHERE x.kind='late_arriving_evidence' AND x.relationship_id=r.id AND x.status<>'resolved')
+ FROM relationship r WHERE r.id=$1`, input.RelationshipID, input.From, input.To).Scan(&bank, &currency, &batches, &check.Pending, &check.Reviewed, &check.Late)
+	if err != nil {
+		return check, input, err
+	}
+	if check.Pending > 0 {
+		check.Blockers = append(check.Blockers, fmt.Sprintf("%d pending financial decisions in scope", check.Pending))
+	}
+	if bank != 0 {
+		history, err := statementContinuity(ctx, q, bank)
+		if err != nil {
+			return check, input, err
+		}
+		included := map[int64]bool{}
+		for _, batch := range batches {
+			included[batch] = true
+		}
+		for _, c := range history {
+			if !included[c.Current.ImportID] || (c.Current.Balance.Currency != "" && c.Current.Balance.Currency != currency) {
+				continue
+			}
+			check.Statements++
+			if c.Status == "indeterminate" {
+				check.Unavailable++
+			}
+			if c.Status == "mismatch" || c.Discrepancy {
+				check.Blockers = append(check.Blockers, fmt.Sprintf("Statement batch #%d. %s", c.Current.ImportID, c.Reason))
+			}
+		}
 	}
 	if evidence == 0 {
 		check.Blockers = append(check.Blockers, "No evidence in this account and currency period")

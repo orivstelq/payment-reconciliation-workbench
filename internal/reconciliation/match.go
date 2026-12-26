@@ -158,9 +158,11 @@ func Run(ctx context.Context, relationship domain.Relationship, rule domain.Rule
 		e.rollup(left, right, omittedPayout)
 	} else {
 		e.pairs(left, right, false)
-		e.pairs(left, right, true)
-		e.referenceSplits(left, right)
-		e.combinations(left, right)
+		if !rule.ExactOnly {
+			e.pairs(left, right, true)
+			e.referenceSplits(left, right)
+			e.combinations(left, right)
+		}
 	}
 	missing := map[string][2]string{
 		domain.LedgerActivity: {"missing_in_processor", "missing_in_ledger"},

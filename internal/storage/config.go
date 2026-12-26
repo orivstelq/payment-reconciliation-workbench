@@ -14,6 +14,7 @@ import (
 )
 
 type Configuration struct {
+	CheckerID      int64
 	Label          string
 	Kind           string
 	SourceRef      string
@@ -38,6 +39,24 @@ func Configure(ctx context.Context, tx pgx.Tx, actor int64, kind string, in Conf
 	var id int64
 	var err error
 	switch kind {
+	case "approval-policies":
+		if in.CheckerID < 0 {
+			return 0, domain.ErrInvalid
+		}
+		var allowed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_user WHERE id=$1 AND active AND role='administrator')
+ AND ($2::bigint=0 OR EXISTS(SELECT 1 FROM app_user WHERE id=$2 AND active AND role='approver'))`, actor, in.CheckerID).Scan(&allowed); err != nil {
+			return 0, err
+		}
+		if !allowed {
+			return 0, domain.ErrForbidden
+		}
+		seq, err := Append(ctx, tx, actor, "configuration.approval_policy", map[string]any{"kind": in.Kind, "checker": in.CheckerID})
+		if err != nil {
+			return 0, err
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO approval_policy(kind,checker,audit_seq) VALUES($1,NULLIF($2,0),$3) RETURNING id`, in.Kind, in.CheckerID, seq).Scan(&id)
+		return id, err
 	case "entities":
 		if label == "" {
 			return 0, domain.ErrInvalid
@@ -62,9 +81,9 @@ func Configure(ctx context.Context, tx pgx.Tx, actor int64, kind string, in Conf
 			return 0, domain.ErrInvalid
 		}
 		rule := in.Rule
-		err = tx.QueryRow(ctx, `INSERT INTO rule(relationship_id,window_days,max_pool,max_subset,budget,business_days,holidays)
- VALUES($1,$2,$3,$4,$5,$6,coalesce($7::text[],'{}')) RETURNING id`,
-			in.RelationshipID, rule.WindowDays, rule.MaxPool, rule.MaxSubset, rule.Budget, rule.BusinessDays, rule.Holidays).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO rule(relationship_id,window_days,max_pool,max_subset,budget,business_days,holidays,exact_only)
+ VALUES($1,$2,$3,$4,$5,$6,coalesce($7::text[],'{}'),$8) RETURNING id`,
+			in.RelationshipID, rule.WindowDays, rule.MaxPool, rule.MaxSubset, rule.Budget, rule.BusinessDays, rule.Holidays, rule.ExactOnly).Scan(&id)
 	case "fee-schedules":
 		if in.Fee == nil || in.Fee.Validate() != nil || in.Effective.IsZero() || !feeCategory(in.Category) ||
 			(in.Category == "dispute_fee" && in.Fee.Numerator != 0) {
@@ -106,6 +125,9 @@ type ListOptions struct {
 }
 
 var views = map[string]string{
+	"approval-policies": `SELECT p.*,coalesce(u.username,'Any independent approver') checker_name,
+ CASE WHEN p.id=max(p.id) OVER(PARTITION BY p.kind) THEN 'current' ELSE 'superseded' END status
+ FROM approval_policy p LEFT JOIN app_user u ON u.id=p.checker`,
 	"entities":         `SELECT id,label FROM entity`,
 	"accounts":         `SELECT a.id,a.label,a.kind,a.entity_id,e.label entity FROM account a JOIN entity e ON e.id=a.entity_id`,
 	"relationships":    `SELECT r.*,l.label left_account,b.label right_account FROM relationship r JOIN account l ON l.id=r.left_id JOIN account b ON b.id=r.right_id`,
@@ -127,7 +149,8 @@ var views = map[string]string{
 	"exceptions": `SELECT x.id,x.relationship_id,x.evidence_id,x.import_id,x.kind,x.severity,x.status,x.owner_id,u.username owner,
   e.currency,e.net::text units,e.source_id,e.category,x.detail,x.created_at,x.updated_at
   FROM exception x LEFT JOIN evidence e ON e.id=x.evidence_id LEFT JOIN app_user u ON u.id=x.owner_id`,
-	"approvals": `SELECT p.id,p.kind,p.maker,u.username maker_name,p.exception_id,p.relationship_id,p.rationale,p.details,p.audit_seq,a.checker,
+	"approvals": `SELECT p.id,p.kind,p.maker,u.username maker_name,p.exception_id,p.relationship_id,p.rationale,p.details,p.audit_seq,a.checker,(SELECT username FROM app_user WHERE id=a.checker) checker_name,
+ (SELECT checker FROM approval_policy WHERE kind=p.kind ORDER BY id DESC LIMIT 1) required_checker,
   a.rationale decision_rationale,CASE WHEN a.proposal_id IS NULL THEN 'pending' WHEN a.approved THEN 'approved' ELSE 'rejected' END status
   FROM proposal p JOIN app_user u ON u.id=p.maker LEFT JOIN approval a ON a.proposal_id=p.id`,
 	"journal": `SELECT id,proposal_id,audit_seq,currency,debit,credit,units::text,reversal_of FROM journal`,
@@ -186,7 +209,11 @@ func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.Raw
 		extra = `jsonb_build_object('notes',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
    SELECT n.note,u.username actor,a.occurred_at FROM exception_note n JOIN audit_event a ON a.seq=n.audit_seq
    LEFT JOIN app_user u ON u.id=a.actor WHERE n.exception_id=v.id ORDER BY n.id DESC LIMIT 100) x),
-   'evidence',(SELECT body FROM evidence WHERE id=v.evidence_id))`
+   'evidence',(SELECT body FROM evidence WHERE id=v.evidence_id),
+   'revision',(SELECT to_jsonb(b)||jsonb_build_object(
+    'periods',(SELECT jsonb_agg(p.id) FROM close_period p JOIN relationship r ON r.id=p.relationship_id WHERE r.right_id=b.account_id AND r.currency=b.currency AND p.date_from<=b.effective AND p.date_to>b.effective),
+    'runs',(SELECT jsonb_agg(j.id) FROM job j JOIN relationship r ON r.id=j.relationship_id WHERE r.right_id=b.account_id AND r.currency=b.currency AND j.date_from<=b.effective AND j.date_to>b.effective))
+    FROM bank_revision b WHERE b.exception_id=v.id))`
 	case "periods":
 		extra = `jsonb_build_object('snapshot',(SELECT body FROM close_snapshot WHERE id=v.snapshot_id))`
 	}

@@ -570,7 +570,7 @@ func (s *Server) mutation(w http.ResponseWriter, r *http.Request, u auth.User) {
 	admin := u.Role == "administrator"
 	allowed := operator(u)
 	switch resource {
-	case "users", "entities", "accounts", "relationships", "rules", "fee-schedules", "mapping-profiles":
+	case "approval-policies", "users", "entities", "accounts", "relationships", "rules", "fee-schedules", "mapping-profiles":
 		allowed = admin
 	case "approvals":
 		if action == "decide" {
@@ -629,7 +629,7 @@ func (s *Server) mutation(w http.ResponseWriter, r *http.Request, u auth.User) {
 		created := func(id int64, err error) (any, error) { return map[string]int64{"ID": id}, err }
 		ok := map[string]bool{"OK": true}
 		switch resource + ":" + action {
-		case "entities:", "accounts:", "relationships:", "rules:", "fee-schedules:", "mapping-profiles:":
+		case "approval-policies:", "entities:", "accounts:", "relationships:", "rules:", "fee-schedules:", "mapping-profiles:":
 			var input storage.Configuration
 			if err := decode(body, &input); err != nil {
 				return nil, err

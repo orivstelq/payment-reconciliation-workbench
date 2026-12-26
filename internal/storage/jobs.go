@@ -63,9 +63,9 @@ func Resolve(ctx context.Context, q Queryer, input RunInput) (domain.Relationshi
 	if err != nil {
 		return rel, rule, err
 	}
-	err = q.QueryRow(ctx, `SELECT id,relationship_id,window_days,max_pool,max_subset,budget,business_days,holidays FROM rule
+	err = q.QueryRow(ctx, `SELECT id,relationship_id,window_days,max_pool,max_subset,budget,business_days,holidays,exact_only FROM rule
  WHERE relationship_id=$1 AND ($2::bigint=0 OR id=$2) ORDER BY id DESC LIMIT 1`, rel.ID, input.RuleID).
-		Scan(&rule.ID, &rule.RelationshipID, &rule.WindowDays, &rule.MaxPool, &rule.MaxSubset, &rule.Budget, &rule.BusinessDays, &rule.Holidays)
+		Scan(&rule.ID, &rule.RelationshipID, &rule.WindowDays, &rule.MaxPool, &rule.MaxSubset, &rule.Budget, &rule.BusinessDays, &rule.Holidays, &rule.ExactOnly)
 	if err == nil && input.Alternative != nil {
 		alt := *input.Alternative
 		if !alt.Valid() {
@@ -165,8 +165,10 @@ func snapshot(ctx context.Context, q Queryer, input RunInput, rel domain.Relatio
   WHERE $8<>'ledger_activity' AND f.payout<>'' AND f.audit_seq<=$4 AND NOT f.quarantined AND f.category IN ('payout_failed','payout_reversed')
     AND NOT EXISTS (SELECT 1 FROM windowed w WHERE w.id=f.id)
  )
- SELECT e.id,e.body,e.account_id,e.import_id,e.ingested,e.audit_seq,COALESCE(a.used,0)::bigint
- FROM scope JOIN evidence e USING(id) LEFT JOIN LATERAL (
+ SELECT e.id,CASE WHEN c.reference IS NULL THEN e.body ELSE jsonb_set(e.body,'{Reference}',to_jsonb(c.reference)) END,e.account_id,e.import_id,e.ingested,e.audit_seq,COALESCE(a.used,0)::bigint
+ FROM scope JOIN evidence e USING(id)
+ LEFT JOIN reference_correction c ON c.evidence_id=e.id AND c.audit_seq<=$4
+ LEFT JOIN LATERAL (
    SELECT sum(l.units) used FROM allocation l JOIN match_group m ON m.id=l.match_id
    WHERE l.evidence_id=e.id AND m.audit_seq<=$4 AND l.relationship_id IN(SELECT id FROM relationship WHERE kind=$8)
     AND NOT EXISTS (SELECT 1 FROM match_reversal r WHERE r.match_id=m.id AND r.audit_seq<=$4)
@@ -339,6 +341,7 @@ func (s *Store) CommitJob(ctx context.Context, job Job, rel domain.Relationship,
      AND ($5<>'ledger_activity' OR category NOT IN ('payout_failed','payout_reversed')))
     OR EXISTS(SELECT 1 FROM match_group g JOIN relationship r ON r.id=g.relationship_id WHERE r.kind=$5 AND (r.left_id IN($1,$2) OR r.right_id IN($1,$2)) AND g.audit_seq>$4)
     OR EXISTS(SELECT 1 FROM match_reversal v JOIN match_group g ON g.id=v.match_id JOIN relationship r ON r.id=g.relationship_id WHERE r.kind=$5 AND (r.left_id IN($1,$2) OR r.right_id IN($1,$2)) AND v.audit_seq>$4)
+    OR EXISTS(SELECT 1 FROM reference_correction c JOIN evidence e ON e.id=c.evidence_id WHERE e.account_id=$2 AND e.currency=$3 AND c.audit_seq>$4)
     OR EXISTS(SELECT 1 FROM fee_schedule WHERE account_id IN ($1,$2) AND currency=$3 AND audit_seq>$4)`,
 			rel.LeftID, rel.RightID, rel.Currency, job.Cutoff, rel.Kind).Scan(&changed)
 		if err != nil {

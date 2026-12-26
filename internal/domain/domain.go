@@ -67,6 +67,7 @@ type Rule struct {
 	MaxPool        int
 	MaxSubset      int
 	Budget         int
+	ExactOnly      bool
 	BusinessDays   bool     `json:",omitempty"`
 	Holidays       []string `json:",omitempty"`
 }

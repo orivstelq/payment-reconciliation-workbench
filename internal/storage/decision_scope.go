@@ -30,6 +30,23 @@ func validateDecisionTarget(ctx context.Context, tx pgx.Tx, input *ProposalInput
 	}
 	journalFields := input.Currency != "" || input.Amount != "" || input.Debit != "" || input.Credit != ""
 	switch input.Kind {
+	case "bank_reference":
+		if input.OriginalID <= 0 || input.ExceptionID <= 0 || journalFields || input.RelationshipID != 0 || len(input.Legs) != 0 {
+			return domain.ErrInvalid
+		}
+		var valid bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM bank_revision b WHERE b.exception_id=$1 AND b.original_id=$2
+ AND NOT decision_evidence_closed(NULL,b.original_id)
+ AND NOT EXISTS(SELECT 1 FROM reference_correction c WHERE c.evidence_id=b.original_id)
+ AND NOT EXISTS(SELECT 1 FROM allocation a WHERE a.evidence_id=b.original_id AND NOT EXISTS(SELECT 1 FROM match_reversal m WHERE m.match_id=a.match_id))
+ AND NOT EXISTS(SELECT 1 FROM exception x JOIN proposal p ON p.exception_id=x.id JOIN journal j ON j.proposal_id=p.id
+ WHERE x.evidence_id=b.original_id AND j.reversal_of IS NULL AND NOT EXISTS(SELECT 1 FROM journal v WHERE v.reversal_of=j.id)))`, input.ExceptionID, input.OriginalID).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return domain.ErrConflict
+		}
 	case "journal":
 		if input.ExceptionID == 0 || input.OriginalID != 0 || len(input.Legs) != 0 ||
 			ingestion.Ref(input.Debit) == "" || ingestion.Ref(input.Credit) == "" || input.Debit == input.Credit {

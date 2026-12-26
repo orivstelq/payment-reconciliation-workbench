@@ -23,6 +23,18 @@ type manifest struct {
 	SHA256     map[string]string
 }
 type snapshotModel struct {
+	Schema    int `json:"schema_version"`
+	Proposals []struct {
+		ID, Maker int64
+		Sequence  int64 `json:"audit_seq"`
+		Kind      string
+	} `json:"proposals"`
+	Approvals []struct {
+		Proposal       int64 `json:"proposal_id"`
+		Maker, Checker int64
+		Approved       bool
+		Sequence       int64 `json:"audit_seq"`
+	} `json:"approvals"`
 	Period  int64 `json:"period"`
 	Cutoff  int64 `json:"cutoff"`
 	Matches []struct {
@@ -151,7 +163,7 @@ func VerifyBundle(reader io.ReaderAt, size int64, external string) (Checkpoint, 
 	files := map[string][]byte{}
 	remaining := int64(MaxBundle)
 	for _, entry := range z.File {
-		if !permitted[entry.Name] {
+		if !entry.Mode().IsRegular() || !permitted[entry.Name] {
 			return m.Checkpoint, errors.New("unknown or duplicate file")
 		}
 		delete(permitted, entry.Name)
@@ -224,6 +236,40 @@ func checkSnapshot(raw []byte, events []Event) (snapshotModel, error) {
 	hash, err := DigestJSON(raw)
 	if err != nil || hash != detail.Digest {
 		return s, errors.New("snapshot digest differs from close decision")
+	}
+	if s.Schema != 0 && s.Schema != 2 {
+		return s, errors.New("unsupported snapshot schema")
+	}
+	if s.Schema == 2 {
+		approved := map[int64]bool{}
+		for _, a := range s.Approvals {
+			if a.Proposal < 1 || approved[a.Proposal] || a.Checker == a.Maker || a.Sequence < 2 || a.Sequence > s.Cutoff || a.Sequence >= int64(len(events)) {
+				return s, errors.New("invalid approval identity or sequence")
+			}
+			event := events[a.Sequence-1]
+			var d struct {
+				Proposal int64
+				Approved bool
+				Kind     string
+			}
+			if event.Action != "decision.checked" || event.Actor != a.Checker || json.Unmarshal(event.Payload, &d) != nil || d.Proposal != a.Proposal || d.Approved != a.Approved {
+				return s, errors.New("approval differs from audit decision")
+			}
+			found := false
+			for _, p := range s.Proposals {
+				if p.ID != a.Proposal {
+					continue
+				}
+				if found || p.Kind != d.Kind || p.Maker != a.Maker || p.Sequence < 1 || p.Sequence >= a.Sequence || events[p.Sequence-1].Actor != p.Maker || events[p.Sequence-1].Action != "decision.proposed" {
+					return s, errors.New("invalid maker or decision order")
+				}
+				found = true
+			}
+			if !found {
+				return s, errors.New("missing proposal")
+			}
+			approved[a.Proposal] = true
+		}
 	}
 	type provenance struct{ account, seq int64 }
 	imports := map[int64]provenance{}

@@ -18,11 +18,12 @@ type Statement struct {
 }
 
 type Continuity struct {
-	Current    Statement
-	Previous   *Statement `json:",omitempty"`
-	Status     string
-	Reason     string
-	Difference string `json:",omitempty"`
+	Discrepancy bool `json:",omitempty"`
+	Current     Statement
+	Previous    *Statement `json:",omitempty"`
+	Status      string
+	Reason      string
+	Difference  string `json:",omitempty"`
 }
 
 type candidate struct {
@@ -31,6 +32,7 @@ type candidate struct {
 	electronic, legal uint64
 	currency          string
 	issue             string
+	conflict          bool
 }
 
 func sequence(value string) uint64 {
@@ -116,12 +118,14 @@ func markAmbiguity(scope []candidate) {
 	for i := range scope {
 		c := &scope[i]
 		if c.issue == "" && (ids[c.Source.ID] > 1 || electronic[c.electronic] > 1 || (c.legal != 0 && legal[c.legal] > 1)) {
+			c.conflict = true
 			c.issue = "Repeated statement identifier or sequence number."
 		}
 		if c.from.IsZero() || !c.to.After(c.from) {
 			continue
 		}
 		if furthest != nil && c.from.Before(furthest.to) {
+			c.conflict, furthest.conflict = true, true
 			const overlap = "Overlapping reporting periods."
 			c.issue = cmp.Or(c.issue, overlap)
 			furthest.issue = cmp.Or(furthest.issue, overlap)
@@ -134,7 +138,7 @@ func markAmbiguity(scope []candidate) {
 
 func compare(scope []candidate, i int) Continuity {
 	next := &scope[i]
-	result := Continuity{Current: next.Statement, Status: "indeterminate", Reason: next.issue}
+	result := Continuity{Current: next.Statement, Discrepancy: next.conflict, Status: "indeterminate", Reason: next.issue}
 	if next.issue != "" {
 		return result
 	}
@@ -147,10 +151,13 @@ func compare(scope []candidate, i int) Continuity {
 	case prev.issue != "":
 		result.Reason = "Earlier statement cannot establish continuity. " + prev.issue
 	case !prev.to.Equal(next.from):
+		result.Discrepancy = true
 		result.Reason = "Reporting periods do not touch."
 	case next.electronic != prev.electronic+1:
+		result.Discrepancy = true
 		result.Reason = "Electronic sequence numbers are not consecutive."
 	case (next.legal != 0 || prev.legal != 0) && (prev.legal == 0 || next.legal != prev.legal+1):
+		result.Discrepancy = true
 		result.Reason = "Legal sequence numbers are incomplete or inconsistent."
 	default:
 		result.Previous = &prev.Statement
