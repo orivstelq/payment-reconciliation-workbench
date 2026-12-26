@@ -1,6 +1,39 @@
 # Verification
 
-## 1.0 release evidence
+## v1.0.1 regression record
+
+The [acceptance protocol](acceptance.md) and the 36 original settlement labels are unchanged from v1.0.0. This replay is a regression check. It provides no additional independent accuracy estimate.
+
+On an Apple M2 with PostgreSQL 18.7 and Go 1.27.5 the full run passed 70 top-level tests and two fuzz targets, with 126 named passes including subtests and seeds. The original labels returned 12 correct groups, zero false positives, zero missed groups and 24 correctly unresolved cases. Precision and recall were each 100% on that set only. The signed oracle, database capacity guards, authorization checks and rollback tests passed. Separate fuzz runs exercised 1,827,612 amount and 973,460 bank inputs.
+
+- The 10,080-capture three-stage database regression passed in 6.10 s. Killing a worker before commit and reclaiming the expired lease passed in 20.22 s with one committed result.
+- A concurrent test paused verification after its first read, committed an exception on a second connection and checked that only the next verification saw the change. The checker also rejected a malformed stored journal amount and a mismatch with its committed minor units. Neither produced an approval or a journal entry.
+- The real browser workflow covered assignment, unassignment, signed capacity, decimal precision, proposal legs, approval separation, keyboard focus, reversal, replay and close. Five scoped axe scans passed. Settlement, exception and transaction inspectors, nested tables and the allocation dialog were checked at 1920, 1440, 1280, 1024, 390 and 375 pixels.
+- A restored synthetic database reproduced all 53 audit entries, the audit head and one closed snapshot. The archive verified at sequence 33 using the restored checkpoint. The separately published v1.0.0 demo remains a recording at sequence 32.
+- Formatting, vet, race, sqlc generation, TypeScript, lint, production builds, Go module verification, govulncheck and npm audit passed.
+
+[Setup](screenshots/setup.png) · [Overview](screenshots/close-overview.png) · [Settlements](screenshots/settlement-inspector.png) · [Exceptions](screenshots/exception-investigation.png) · [Allocation editor](screenshots/manual-allocation.png) · [Mobile inspector](screenshots/transactions-mobile.png)
+
+### Filtered PostgreSQL queries
+
+Each revision used the seed-42 USD fixture in a fresh schema on the same private PostgreSQL cluster. The fixture has 10,080 captures and 30,602 evidence records. After ANALYZE, discard one warm-up and take five EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) execution times for each query. The baseline ran the original v1.0.0 SQL through the same instrumentation. Times below are median / nearest-rank p95 in milliseconds. With five observations p95 is the maximum. These exclude planning, network and UI time.
+
+| Query, 50-row limit | Returned | v1.0.0 | v1.0.1 |
+| --- | ---: | ---: | ---: |
+| Processor events, USD, Jan 5–12 UTC exclusive | 50 | 385.922 / 387.298 | 3.263 / 3.918 |
+| Processor events, USD, ID below 9800 | 50 | 133.232 / 133.666 | 0.248 / 0.267 |
+| Open payout-to-bank exceptions, USD | 1 | 1.969 / 2.072 | 0.020 / 0.023 |
+| Processor payouts, USD, Jan 5–12 UTC exclusive | 3 | 255.994 / 260.127 | 8.088 / 8.286 |
+
+Typed filters let PostgreSQL discard rows before constructing JSON or computing payout subqueries. In the last measured payout plan, shared buffer hits fell from 241,766 to 7,584. Existing indexes supported these plans. The timed queries had no free-text term. Free-text search still scans the serialized response to preserve matching on nested fields. Costs vary with selectivity, history and cache state.
+
+To capture the current plans on a disposable database with WORKBENCH_TEST_DATABASE set, run the following.
+
+```sh
+WORKBENCH_SCENARIO_TEST=1 WORKBENCH_LIST_PLANS=1 go test ./internal/storage -run '^TestPostgresGeneratedThreeStageReconciliation$' -count=1 -v
+```
+
+## Historical v1.0.0 release evidence
 
 The [frozen protocol](acceptance.md) and independent settlement labels were committed in 5629715. The local final code run at c82bcb5 used Go 1.27.5, PostgreSQL 18.7 and native Chromium on Apple Silicon. Run the following against a dedicated disposable database. The two optional integration cases use real worker leases and database writes.
 
@@ -16,7 +49,7 @@ make race
 - The subprocess test killed the first worker at the commit lock. Recovery after the actual lease took 20.057 seconds and produced one match, two legs and one completion. A cancelled job could not commit. A PostgreSQL custom-format backup restored to a second database passed restricted-role readiness and reproduced the audit head at sequence 47 and the closed snapshot. Reopening and re-closing in a separate test retained the prior ZIP byte for byte.
 - Go module verification, govulncheck, npm audit and redacted Gitleaks scans passed. Package creation checks module checksums and requires dependency notices. Security checks cover this revision and scan date only.
 
-### Native PostgreSQL measurements
+### v1.0.0 native PostgreSQL measurements
 
 Five independent schema runs each on the same M2 host and private socket cluster. Baseline 8cc2eef preceded the continuity merge. Candidate 2a29cad contains the release matching and import paths. Times below are median / nearest-rank p95 in milliseconds. With five trials the latter is the maximum. The rows are independent summaries. The whole scenario includes generation and fixture checks. Import rows include parsing, preview staging and confirmation. Stage times include queue, claim, computation and commit.
 
@@ -36,9 +69,9 @@ Median confirmation throughput fell from 21,148 to 20,179 rows/s. Maximum report
 
 With WORKBENCH_TIMINGS=1, a separate 10,080-capture run measured Stripe and ledger parsing at 24.38 and 41.57 ms, confirmation at 582 and 1148 ms, and three sequential jobs in 3.96 s. Five operations on that fixture gave historical ledger replay 220.65 / 362.62 ms, first 50 open exceptions 1.60 / 2.16 ms and audit verification 0.160 / 0.481 ms. Twenty separate CLI processes verified the small recorded ZIP with an external checkpoint in 6.51 / 7.44 ms including startup. WORKBENCH_LARGE_SCENARIO=1 with WORKBENCH_SCENARIO_TEST=1 changes the scale fixture to 40 days. One run passed in 10.12 seconds with 16,800 captures, 17,080 activity rows, 33,840 ledger postings, 40 payout controls and 42 bank movements.
 
-## Earlier verification records
+## Archived development and earlier release records
 
-The first release covers the documented import formats, three reconciliation relationships, independent financial decisions, read-only replay, and close evidence. See the [implementation checklist](checklist.md) and [known limitations](financial.md#known-limitations).
+The first release covers the documented import formats, three reconciliation relationships, independent financial decisions, read-only replay, and close evidence. See the [acceptance protocol](acceptance.md) and [known limitations](financial.md#known-limitations).
 
 ## Browser workflow
 
@@ -85,7 +118,7 @@ go test ./internal/ingestion ./internal/reconciliation -run '^$' -bench . -bench
 | Exact matching | 1,000,000 | 2.234 s | 4.34 GB |
 | Guarded subset search | 60 | 41.94 ms | 129.48 MB |
 
-The 60-item adversarial subset search returned incomplete and committed no match. The million-event results are microbenchmarks above the configured run limit. A separate on-host PostgreSQL 18.6 confirmation benchmark used Go 1.27.5 and a 10,000-row staged bank preview. The confirmation transaction, including record identity checks, audit append, and evidence inserts, took 641.8 ms (15,581 rows per second) and allocated 115.60 MB in Go. The measurement excludes preview and upload and is a single timed sample. Historical replay duration and audit throughput remain unmeasured.
+The 60-item adversarial subset search returned incomplete and committed no match. The million-event results are microbenchmarks above the configured run limit. A separate on-host PostgreSQL 18.6 confirmation benchmark used Go 1.27.5 and a 10,000-row staged bank preview. The confirmation transaction, including record identity checks, audit append, and evidence inserts, took 641.8 ms (15,581 rows per second) and allocated 115.60 MB in Go. The measurement excludes preview and upload and is a single timed sample. This early benchmark omitted historical replay and audit checks. The v1.0.0 measurements above include both latencies.
 
 ```sh
 go test ./internal/storage -run '^$' -bench '^BenchmarkConfirmPostgres10k$' -benchtime=1x -count=1 -benchmem

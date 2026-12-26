@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,9 +134,9 @@ var views = map[string]string{
 	"entities":         `SELECT id,label FROM entity`,
 	"accounts":         `SELECT a.id,a.label,a.kind,a.entity_id,e.label entity FROM account a JOIN entity e ON e.id=a.entity_id`,
 	"relationships":    `SELECT r.*,l.label left_account,b.label right_account FROM relationship r JOIN account l ON l.id=r.left_id JOIN account b ON b.id=r.right_id`,
-	"rules":            `SELECT * FROM rule`,
-	"fee-schedules":    `SELECT * FROM fee_schedule`,
-	"mapping-profiles": `SELECT * FROM mapping_profile`,
+	"rules":            `SELECT v.*,r.label relationship FROM rule v JOIN relationship r ON r.id=v.relationship_id`,
+	"fee-schedules":    `SELECT f.*,a.label account FROM fee_schedule f JOIN account a ON a.id=f.account_id`,
+	"mapping-profiles": `SELECT m.*,a.label account FROM mapping_profile m JOIN account a ON a.id=m.account_id`,
 	"imports": `SELECT i.id,i.account_id,a.label account,i.format,i.digest,i.created_at,i.result,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('Status',c.result->>'Status','From',c.date_from,'To',c.date_to,'SummarySHA256',c.summary_digest) ORDER BY c.id),'[]') FROM stripe_report_control c WHERE c.import_id=i.id) report_controls FROM import_batch i JOIN account a ON a.id=i.account_id`,
 	"events": `SELECT e.id,e.account_id,a.label account,e.currency,e.category,e.reference,e.related,e.payout,e.source_id,e.effective,e.ingested,
@@ -162,20 +164,84 @@ var views = map[string]string{
 	"users": `SELECT id,username,role,active,created_at FROM app_user`,
 }
 
+// Only known view columns may enter predicates. A filter on an absent
+// column used to compare JSON null and must still return no rows.
+var listColumns = map[string][]string{
+	"approval-policies": {"status"},
+	"relationships":     {"currency"},
+	"rules":             {"relationship_id"},
+	"fee-schedules":     {"account_id", "currency"},
+	"mapping-profiles":  {"account_id"},
+	"imports":           {"account_id"},
+	"events":            {"account_id", "currency", "effective"},
+	"settlements":       {"account_id", "currency", "effective"},
+	"runs":              {"status", "currency", "relationship_id", "date_from"},
+	"matches":           {"status", "currency", "relationship_id"},
+	"exceptions":        {"status", "currency", "relationship_id"},
+	"approvals":         {"status", "relationship_id"},
+	"journal":           {"currency"},
+	"periods":           {"status", "relationship_id", "date_from"},
+}
+
+func listSQL(resource string, opt ListOptions) (string, []any) {
+	cols := listColumns[resource]
+	var args []any
+	bind := func(value any) string { args = append(args, value); return "$" + strconv.Itoa(len(args)) }
+	where := " WHERE true"
+	filter := func(column, op string, value any) {
+		if !slices.Contains(cols, column) {
+			where += " AND false"
+			return
+		}
+		where += " AND v." + column + op + bind(value)
+	}
+	if opt.After != 0 {
+		where += " AND v.id<" + bind(opt.After)
+	}
+	if opt.Status != "" {
+		filter("status", "=", opt.Status)
+	}
+	if opt.Currency != "" {
+		filter("currency", "=", opt.Currency)
+	}
+	if opt.Account != 0 {
+		filter("account_id", "=", opt.Account)
+	}
+	if opt.Relationship != 0 {
+		filter("relationship_id", "=", opt.Relationship)
+	}
+	date := "effective"
+	if slices.Contains(cols, "date_from") {
+		date = "date_from"
+	}
+	if opt.From != nil {
+		filter(date, ">=", *opt.From)
+	}
+	if opt.To != nil {
+		filter(date, "<", *opt.To)
+	}
+	// Preserve the original searchable keys and nested values. New display labels
+	// must not broaden saved searches for configurations.
+	if opt.Query != "" {
+		document := "to_jsonb(v)"
+		switch resource {
+		case "rules":
+			document = "(to_jsonb(v)-'relationship')"
+		case "fee-schedules", "mapping-profiles":
+			document = "(to_jsonb(v)-'account')"
+		}
+		where += " AND " + document + "::text ILIKE '%' || " + bind(opt.Query) + "::text || '%'"
+	}
+	query := "SELECT to_jsonb(v) FROM (" + views[resource] + ") v" + where + " ORDER BY v.id DESC LIMIT " + bind(opt.Limit)
+	return query, args
+}
+
 func (s *Store) List(ctx context.Context, resource string, opt ListOptions) ([]json.RawMessage, error) {
-	view, ok := views[resource]
-	if !ok {
+	if _, ok := views[resource]; !ok {
 		return nil, domain.ErrNotFound
 	}
-	return JSONRows(ctx, s.DB, `SELECT to_jsonb(v) FROM (`+view+`) v WHERE
- ($1::bigint=0 OR v.id<$1) AND ($2::text='' OR to_jsonb(v)::text ILIKE '%' || $2 || '%')
- AND ($3::text='' OR to_jsonb(v)->>'status'=$3)
- AND ($4::text='' OR to_jsonb(v)->>'currency'=$4)
- AND ($5::bigint=0 OR (to_jsonb(v)->>'account_id')::bigint=$5)
- AND ($6::bigint=0 OR (to_jsonb(v)->>'relationship_id')::bigint=$6)
- AND ($8::timestamptz IS NULL OR coalesce((to_jsonb(v)->>'effective')::timestamptz,(to_jsonb(v)->>'date_from')::timestamptz)>=$8)
- AND ($9::timestamptz IS NULL OR coalesce((to_jsonb(v)->>'effective')::timestamptz,(to_jsonb(v)->>'date_from')::timestamptz)<$9)
- ORDER BY v.id DESC LIMIT $7`, opt.After, opt.Query, opt.Status, opt.Currency, opt.Account, opt.Relationship, opt.Limit, opt.From, opt.To)
+	query, args := listSQL(resource, opt)
+	return JSONRows(ctx, s.DB, query, args...)
 }
 
 func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.RawMessage, error) {

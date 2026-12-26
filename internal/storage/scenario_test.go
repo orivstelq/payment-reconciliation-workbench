@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,6 +118,39 @@ func TestPostgresGeneratedThreeStageReconciliation(t *testing.T) {
 			t.Fatal(step.name, err)
 		}
 		t.Logf("verified %s in %s", step.name, time.Since(started))
+	}
+	if os.Getenv("WORKBENCH_LIST_PLANS") == "1" {
+		executeSQL(t, s, "ANALYZE evidence; ANALYZE exception; ANALYZE account; ANALYZE relationship")
+		until := from.AddDate(0, 0, 7)
+		for _, c := range []struct {
+			name, resource string
+			opt            ListOptions
+		}{
+			{"activity", "events", ListOptions{Account: processor, Currency: "USD", From: &from, To: &until, Limit: 50}},
+			{"page2", "events", ListOptions{Account: processor, Currency: "USD", After: 9800, Limit: 50}},
+			{"exceptions", "exceptions", ListOptions{Status: "open", Relationship: bankStage, Currency: "USD", Limit: 50}},
+			{"settlement", "settlements", ListOptions{Account: processor, Currency: "USD", From: &from, To: &until, Limit: 50}},
+		} {
+			sql, args := listSQL(c.resource, c.opt)
+			for i := 0; i < 6; i++ {
+				var plan []struct {
+					Time float64 `json:"Execution Time"`
+				}
+				var raw []byte
+				if err := s.DB.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+sql, args...).Scan(&raw); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(raw, &plan); err != nil {
+					t.Fatal(err)
+				}
+				if i > 0 {
+					t.Logf("plan %s %.3f ms", c.name, plan[0].Time)
+				}
+				if i == 5 {
+					t.Logf("detail %s %s", c.name, strings.Join(strings.Fields(string(raw)), " "))
+				}
+			}
+		}
 	}
 	if os.Getenv("WORKBENCH_TIMINGS") == "1" {
 		for range 5 {

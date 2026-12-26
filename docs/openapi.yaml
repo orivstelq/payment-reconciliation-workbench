@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Payment Reconciliation Workbench
-  version: 1.0.0
+  version: 1.0.1
   description: >
     Same-origin local API. Amounts in minor units are JSON strings.
     Settings writes require administrators. Financial makers require an
@@ -11,6 +11,59 @@ servers:
 security:
   - session: []
 paths:
+  /assignees:
+    get:
+      summary: List active operators and administrators eligible to investigate
+      description: Only operators and administrators may request the list. A note without OwnerID preserves the owner. Zero unassigns.
+      responses:
+        '200':
+          description: Eligible usernames and identifiers only
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, username]
+                  properties:
+                    id: {type: integer, format: int64}
+                    username: {type: string}
+        '403': {description: Operator access required}
+  /exceptions/{id}/allocation-options:
+    get:
+      summary: Inspect eligible signed remainders for a manual allocation
+      description: >
+        Restricted to operators and administrators. The first page places the source of the finding first if eligible.
+        Other rows follow descending evidence ID. Submit distinct legs in signed integer minor units.
+        The checker revalidates current eligibility, capacity and balance before committing.
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+        - {name: q, in: query, schema: {type: string, maxLength: 100}}
+        - {name: after, in: query, schema: {type: integer, minimum: 1}}
+      responses:
+        '200':
+          description: Up to 50 choices with signed remaining units, account, reference, side and currency
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  More: {type: boolean}
+                  Items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer, format: int64}
+                        account: {type: string}
+                        source_id: {type: string}
+                        reference: {type: string}
+                        effective: {type: string, format: date-time}
+                        currency: {type: string}
+                        side: {enum: [left, right]}
+                        remaining: {type: string}
+        '403': {description: Operator access required}
+        '404': {description: Finding missing or ineligible for allocation}
   /session:
     get:
       security: []
@@ -233,7 +286,7 @@ paths:
         - {$ref: '#/components/parameters/ID'}
       responses:
         '200':
-          description: Current continuity evidence, independent of close readiness
+          description: For included statements, a balance mismatch or a detected sequence discrepancy blocks close. Unavailable evidence alone does not. Matching balances do not prove report coverage.
           content:
             application/json:
               schema:

@@ -41,6 +41,9 @@ def frontend(stage, work, env):
         destination = source / original.relative_to(ROOT / "web")
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(original, destination)
+    currency_file = Path("internal/money/currencies.json")
+    (work / currency_file).parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / currency_file, work / currency_file)
     modules = ROOT / "web/node_modules"
     if not (modules / "vite").is_dir():
         raise ValueError("install build dependencies with npm ci --prefix web")

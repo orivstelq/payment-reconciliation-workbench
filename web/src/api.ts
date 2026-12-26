@@ -76,18 +76,7 @@ export function date(value: unknown, clock = false) {
   }).format(parsed);
 }
 
-const exponent: Record<string, number> = { JPY: 0, KRW: 0, CLP: 0, ISK: 0, KWD: 3, BHD: 3 };
-export function amount(value: unknown, currency: unknown): string {
-  if (typeof value !== 'string' || !/^-?\d+$/.test(value)) return '—';
-  const code = typeof currency === 'string' ? currency : '';
-  const decimal = exponent[code] ?? 2;
-  const signed = value.startsWith('-') ? '−' : '';
-  const digits = value.replace(/^-/, '').padStart(decimal + 1, '0');
-  const major = decimal ? digits.slice(0, -decimal) : digits;
-  const fraction = decimal ? '.' + digits.slice(-decimal) : '';
-  return signed + major.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction + (code ? ' ' + code : '');
-}
-
+export {amount} from './money';
 export function options(rows?: Row[], title = 'label') {
   return (rows ?? []).map(row => ({ value: String(row.id), label: text(row[title]) }));
 }

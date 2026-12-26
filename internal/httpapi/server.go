@@ -104,6 +104,8 @@ func New(store *storage.Store, cfg Config, log *slog.Logger) http.Handler {
 	m.HandleFunc("DELETE /api/v1/imports/preview/{token}", s.protected(s.cancelPreview))
 	m.HandleFunc("POST /api/v1/replay", s.protected(s.replay))
 	m.HandleFunc("GET /api/v1/accounts/{id}/statement-continuity", s.protected(s.statementContinuity))
+	m.HandleFunc("GET /api/v1/assignees", s.protected(s.assignees))
+	m.HandleFunc("GET /api/v1/exceptions/{id}/allocation-options", s.protected(s.allocationOptions))
 	m.HandleFunc("GET /api/v1/overview", s.protected(s.overview))
 	m.HandleFunc("GET /api/v1/periods/{id}/verify", s.protected(s.checkPeriod))
 	m.HandleFunc("GET /api/v1/operations", s.protected(s.operations))
@@ -287,7 +289,11 @@ func (s *Server) permitLogin(w http.ResponseWriter, r *http.Request) bool {
 		failure(w, 403, "origin", "Open the workbench at its configured URL")
 		return false
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || ip == "" {
+		failure(w, 400, "invalid_address", "Missing or invalid client address")
+		return false
+	}
 	if !s.limiter.take(ip) {
 		w.Header().Set("Retry-After", "120")
 		failure(w, 429, "rate_limited", "Too many sign-in attempts. Try again after two minutes.")
@@ -325,6 +331,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.limiter.take("user:" + auth.UserName(input.Username)) {
+		w.Header().Set("Retry-After", "120")
 		failure(w, 429, "rate_limited", "Too many sign-in attempts. Try again after two minutes.")
 		return
 	}
@@ -494,6 +501,48 @@ func (s *Server) statementContinuity(w http.ResponseWriter, r *http.Request, _ a
 		return
 	}
 	send(w, http.StatusOK, items)
+}
+
+func (s *Server) assignees(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if !operator(u) {
+		s.report(w, domain.ErrForbidden)
+		return
+	}
+	rows, err := s.store.Assignees(r.Context())
+	if err != nil {
+		s.report(w, err)
+		return
+	}
+	send(w, 200, rows)
+}
+
+func (s *Server) allocationOptions(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if !operator(u) {
+		s.report(w, domain.ErrForbidden)
+		return
+	}
+	id, err := positive(r.PathValue("id"))
+	q := r.URL.Query()
+	if err != nil || len(q.Get("q")) > 100 {
+		s.report(w, domain.ErrInvalid)
+		return
+	}
+	var after int64
+	if q.Has("after") {
+		after, err = positive(q.Get("after"))
+		if err != nil {
+			s.report(w, err)
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	choices, err := s.store.AllocationOptions(ctx, id, after, q.Get("q"))
+	if err != nil {
+		s.report(w, err)
+		return
+	}
+	send(w, 200, map[string]any{"Items": choices[:min(50, len(choices))], "More": len(choices) > 50})
 }
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request, u auth.User) {
@@ -774,6 +823,20 @@ func (s *Server) bundle(w http.ResponseWriter, r *http.Request, u auth.User) {
 	w.Write(data)
 }
 
+var errExportLimit = errors.New("journal CSV size limit")
+
+type journalBuffer struct {
+	data  bytes.Buffer
+	limit int
+}
+
+func (b *journalBuffer) Write(p []byte) (int, error) {
+	if len(p) > b.limit-b.data.Len() {
+		return 0, errExportLimit
+	}
+	return b.data.Write(p)
+}
+
 func (s *Server) journal(w http.ResponseWriter, r *http.Request, u auth.User) {
 	rows, err := s.store.DB.Query(r.Context(), `SELECT j.id,j.currency,j.debit,j.credit,j.units,a.occurred_at
   FROM journal j JOIN audit_event a ON a.seq=j.audit_seq ORDER BY j.id`)
@@ -782,9 +845,19 @@ func (s *Server) journal(w http.ResponseWriter, r *http.Request, u auth.User) {
 		return
 	}
 	defer rows.Close()
-	var buf bytes.Buffer
+	buf := journalBuffer{limit: 32 << 20}
 	out := csv.NewWriter(&buf)
-	out.Write([]string{"journal_id", "currency", "account", "direction", "minor_units", "posted_at"})
+	report := func(err error) {
+		if errors.Is(err, errExportLimit) {
+			failure(w, 413, "export_limit", "Journal export exceeds the supported size")
+			return
+		}
+		s.report(w, err)
+	}
+	if err := out.Write([]string{"journal_id", "currency", "account", "direction", "minor_units", "posted_at"}); err != nil {
+		report(err)
+		return
+	}
 	for rows.Next() {
 		var id, units int64
 		var currency, debit, credit string
@@ -794,21 +867,27 @@ func (s *Server) journal(w http.ResponseWriter, r *http.Request, u auth.User) {
 			return
 		}
 		for i, account := range []string{debit, credit} {
-			out.Write([]string{strconv.FormatInt(id, 10), currency, csvField(account), []string{"debit", "credit"}[i], strconv.FormatInt(units, 10), timeAt.UTC().Format(time.RFC3339Nano)})
+			if err := out.Write([]string{strconv.FormatInt(id, 10), currency, csvField(account), []string{"debit", "credit"}[i], strconv.FormatInt(units, 10), timeAt.UTC().Format(time.RFC3339Nano)}); err != nil {
+				report(err)
+				return
+			}
 		}
-		if buf.Len() > 32<<20 {
-			failure(w, 413, "export_limit", "Journal export exceeds the supported size")
-			return
-		}
+
 	}
 	if err := rows.Err(); err != nil {
 		s.report(w, err)
 		return
 	}
 	out.Flush()
+	if err := out.Error(); err != nil {
+		report(err)
+		return
+	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", "attachment; filename=adjustment-journal.csv")
-	w.Write(buf.Bytes())
+	if _, err := w.Write(buf.data.Bytes()); err != nil {
+		s.log.Warn("journal response interrupted")
+	}
 }
 
 func csvField(s string) string {
@@ -870,7 +949,7 @@ func (s *Server) checkPeriod(w http.ResponseWriter, r *http.Request, u auth.User
 		s.report(w, err)
 		return
 	}
-	result, _, err := storage.CheckPeriod(r.Context(), s.store.DB, id)
+	result, err := s.store.PeriodReadiness(r.Context(), id)
 	if err != nil {
 		s.report(w, err)
 		return

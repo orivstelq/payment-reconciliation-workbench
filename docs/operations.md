@@ -41,7 +41,11 @@ Apply migrations 007 through 010 in order with the application and worker stoppe
 
 Retain each snapshot ID and close hash outside the database. The downloaded manifest is part of the same archive. A hash copied only from the manifest cannot detect wholesale replacement. New snapshots include proposal and approval sequence information. The verifier checks the maker and checker against the ordered chain, source membership, signed match totals and the close commitment. It reads four named regular files directly and enforces compressed and expanded limits. Older snapshots retain their original schema and checks. A verified hash cannot establish the truth of provider input or the identity of a human using a local account.
 
-## Upgrade from v0.1.0
+## Upgrade
+
+v1.0.1 uses the same migrations through 010 as v1.0.0. Keep the existing configuration and data volume. Verify the backup and pause writers before changing binaries or rebuilding the application container. Run readiness checks before resuming imports.
+
+**Upgrades from v0.1.0** require the [historical journal preflight](legacy-journals.md) before migration. Migration 009 preserves existing close snapshots and blocks new closes involving affected postings.
 
 Take and verify a private backup. Stop the application and workers before migration. Restore the backup into a separate database first. Run the new binary's migrate command under the schema owner, then doctor using the runtime connection. Check existing audit and close evidence against externally retained checkpoints. Test the new source-file and approval boundaries in this separate database. A previously pending proposal outside the supported scope can require rejection and resubmission. Start the upgraded application and worker only after the real migration completes.
 
@@ -50,5 +54,3 @@ Forward migrations retain evidence, prior decisions and historical close snapsho
 Applications with pre-upgrade journals should review affected source batches. The new post-deduplication balance checks govern new confirmations and do not rewrite historical postings. Expired previews are not authoritative. Each new preview can reclaim up to 32 expired previews; there is no background purge while the application is idle. Audit verification streams a fixed chain prefix. Two concurrent expensive investigations are available per server process, shared among replay, bundle download and audit verification.
 
 Rollback requires a separate restore of the pre-upgrade backup with its matching binary. Reverting the executable against a migrated database can bypass new application checks. Do not discard post-cutover work. Quiesce, inventory newer imports and decisions, and reconcile pending work before switching.
-
-Before upgrading an existing database, run the [historical journal preflight](legacy-journals.md). Migration 009 preserves historical snapshots and blocks new closes that include an affected posting.

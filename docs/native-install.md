@@ -8,14 +8,14 @@ Obtain the archive and its SHA-256 through your release channel. Check the diges
 
 ```sh
 umask 077
-archive=reconcile-v1.0.0-darwin-arm64.tar.gz
+archive=reconcile-v1.0.1-darwin-arm64.tar.gz
 shasum -a 256 -c "$archive.sha256"
 tar -xzf "$archive"
 cd "${archive%.tar.gz}"
 ./reconcile version
 ```
 
-Use the matching Linux archive on a Linux host. The version command prints `1.0.0`. Keep the whole extracted directory together. Set `RECONCILE_ASSETS` to its absolute `web` directory whenever starting the application.
+Use the matching Linux archive on a Linux host. The version command prints `1.0.1`. Keep the whole extracted directory together. Set `RECONCILE_ASSETS` to its absolute `web` directory whenever starting the application.
 
 ## Provision a dedicated database
 
@@ -48,7 +48,7 @@ For separate supervised processes set `RECONCILE_EXTERNAL_WORKER=1` on the serve
 
 ## Upgrade
 
-Pause imports, drain active jobs, stop the server and workers, and take a protected PostgreSQL custom-format backup. Restore it into a separate database and check the pre-upgrade audit checkpoint before proceeding. Unpack the new archive into its own directory, run its owner migration, then run its doctor command as the runtime user. Point the service and worker at that version and verify readiness. Keep the prior archive and verified backup for rollback. Rolling back an applied forward migration requires the matching prior database backup. Writes accepted after that backup need separate reconciliation.
+Back up the database and stop writers before replacing binaries. Follow the [upgrade and rollback procedure](operations.md#upgrade), including the journal preflight for older schemas.
 
 ## Distribution records
 
@@ -64,5 +64,3 @@ uv run scripts/package-native.py --target linux/amd64 --output-dir /private/rele
 ```
 
 The final archive has normalized file order, ownership, modes and timestamps. To reproduce its digest use the same source revision, target, dependencies and build tool versions. The optional `--allow-dirty` flag marks a working-tree build for local acceptance.
-
-Before upgrading an existing database, run the [historical journal preflight](legacy-journals.md). Migration 009 preserves historical snapshots and blocks new closes that include an affected posting.

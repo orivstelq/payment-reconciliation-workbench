@@ -22,4 +22,3 @@ Start with a blank local installation or [explore the recorded synthetic demo](.
 - [Workflow review](gap-analysis.md)
 - [Acceptance criteria](acceptance.md)
 - [Verification and benchmarks](verification.md)
-- [Implementation checklist](checklist.md)

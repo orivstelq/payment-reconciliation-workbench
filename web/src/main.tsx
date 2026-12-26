@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, ArrowDownUp, ArrowRight, ArrowUpRight, BookOpen, CheckCheck, ChevronDown, CircleHelp, FileCheck2, Fingerprint, GitCompareArrows, History, Landmark, ListFilter, LogOut, Menu, PanelTop, Radio, Scale, Settings2, ShieldCheck, Upload, Workflow, X } from 'lucide-react';
+import { Activity, ArrowDownUp, BookOpen, CheckCheck, ChevronDown, FileCheck2, Fingerprint, GitCompareArrows, History, Landmark, ListFilter, LogOut, Menu, PanelTop, Settings2, ShieldCheck, Upload, Workflow, X } from 'lucide-react';
 import { api, type Session, type User, post, get } from './api';
 import { Busy, ErrorLine, Field, isOperator } from './ui';
 import { ImportView } from './import-view';
@@ -33,26 +33,8 @@ const navigation = [
   ] },
 ];
 const titles = Object.fromEntries(navigation.flatMap(group => group.items.map(item => [item.page, item.title])));
-const summaries: Record<string, string> = {
-  overview: 'Trace processor activity to ledger postings and settled bank cash.',
-  imports: 'Validate source reports before adding them to the evidence store.',
-  events: 'Inspect immutable processor, bank and accounting evidence.',
-  settlements: 'Trace payout composition and its allocated bank movements.',
-  runs: 'Run versioned rules against a fixed evidence cutoff.',
-  matches: 'Review amounts, account relationships, and matching predicates.',
-  exceptions: 'Investigate discrepancies and review the evidence behind each finding.',
-  approvals: 'Review financial decisions that require an independent checker.',
-  journal: 'Review internal debit and credit entries and their compensating reversals.',
-  periods: 'Prepare close periods, review blockers, and retain verifiable snapshots.',
-  replay: 'Compare rule configurations against an isolated historical evidence cutoff.',
-  audit: 'Inspect sequenced decisions and verify the audit chain.',
-  operations: 'Monitor job leases, retries, and source processing.',
-  accounts: 'Configure legal entities, accounts, rules, and fee contracts.',
-  users: 'Manage local roles and invalidate access when responsibilities change.',
-};
-
 function Brand() {
-  return <div className="brand"><img src="/favicon.svg" alt="" width="33" height="33" /><span>Recon Workbench<small>PAYMENT OPERATIONS</small></span></div>;
+  return <div className="brand">Recon Workbench</div>;
 }
 
 function AuthView({ session }: { session: Session }) {
@@ -74,19 +56,9 @@ function AuthView({ session }: { session: Session }) {
     finally { setPending(false); }
   }
   return <main className="auth-shell">
-    <aside className="auth-rail">
-      <Brand />
-      <div>
-        <p className="auth-eyebrow"><span /> LOCAL FINANCIAL OPERATIONS</p>
-        <h1>Payment<br />reconciliation<br />workbench<span>.</span></h1>
-        <p>Review the evidence behind ledger activity, processor payouts, and cash movements.</p>
-      </div>
-      <div className="auth-sources"><Scale size={18} /><span>Ledger</span><ArrowRight size={14} /><span>Processor</span><ArrowRight size={14} /><span>Bank</span></div>
-    </aside>
-    <section className="auth-content">
-      <div className="auth-card">
-        <span className="tag"><Radio size={13} /> Self-hosted workspace</span>
-        <h2>{setup ? 'Set up your workspace' : 'Sign in'}</h2>
+    <section className="auth-card">
+        <Brand />
+        <h1>{setup ? 'Set up your workspace' : 'Sign in'}</h1>
         <p>{setup ? 'Create the first administrator account.' : session.Name}</p>
         <form className="form" onSubmit={submit}>
           {setup && <Field title="Workspace name" name="Name" placeholder="e.g. Acme Finance" />}
@@ -94,10 +66,8 @@ function AuthView({ session }: { session: Session }) {
           <Field title="Password" name="Password" type="password" note={setup ? 'Use at least 14 characters.' : undefined} />
           {setup && session.RequiresSetupToken && <Field title="Workspace setup token" name="Token" type="password" />}
           <ErrorLine error={error} />
-          <button type="submit" className="button primary auth-submit" disabled={pending}>{pending ? 'Working…' : setup ? 'Create workspace' : 'Sign in'}<ArrowRight size={17} /></button>
+          <button type="submit" className="button primary auth-submit" disabled={pending}>{pending ? 'Working…' : setup ? 'Create workspace' : 'Sign in'}</button>
         </form>
-      </div>
-      <div className="auth-footer"><ShieldCheck size={14} /> Local access control <span>•</span> Audit history</div>
     </section>
   </main>;
 }
@@ -143,7 +113,7 @@ function App() {
     {menu && <button className="nav-shade" onClick={() => setMenu(false)} aria-label="Close navigation" />}
     <aside className={'sidebar ' + (menu ? 'visible' : '')}>
       <a href="#/overview" className="brand-link"><Brand /></a>
-      <div className="workspace-switch"><div className="workspace-icon"><Landmark size={17} /></div><div><strong>{session.data.Name}</strong><small>Workspace</small></div></div>
+      <div className="workspace-name">{session.data.Name}</div>
       <nav aria-label="Workspace navigation">{navigation.map(group => <div className="nav-group" key={group.label}>
         <p>{group.label}</p>{group.items.filter(item => item.page !== 'users' || user.Role === 'administrator').map(item =>
           <a key={item.page} href={'#/' + item.page} aria-current={shownPage === item.page ? 'page' : undefined}>
@@ -155,21 +125,16 @@ function App() {
     <div className="app-body">
       <header className="topbar">
         <button className="icon-button menu-toggle" type="button" onClick={() => setMenu(!menu)} aria-label="Toggle navigation" aria-expanded={menu}>{menu ? <X size={20} /> : <Menu size={20} />}</button>
-        <div className="breadcrumbs"><span>Workbench</span><span className="slash">/</span><strong>{titles[shownPage]}</strong></div>
+        <h1>{titles[shownPage]}</h1>
         <div className="topbar-right">
-          <a className="icon-button help" href="#/operations" aria-label="Operational status"><CircleHelp size={18} /></a>
+          {shownPage === 'overview' && isOperator(user) && <a className="button primary" href="#/imports"><Upload size={15} /> Import evidence</a>}
           <button className="user-menu" type="button" onClick={() => setAccountMenu(!accountMenu)} aria-expanded={accountMenu}>
             <span className="avatar">{user.Username.slice(0, 2).toUpperCase()}</span><span className="username">{user.Username}</span><ChevronDown size={14} />
           </button>
           {accountMenu && <div className="account-popover"><span className="role">{user.Role}</span><ErrorLine error={logoutError} /><button className="button" onClick={() => signOut(user)}><LogOut size={15} /> Sign out</button></div>}
         </div>
       </header>
-      <main className="content" id="main" tabIndex={-1}>
-        <div className="page-heading">
-          <div><p className="eyebrow">{shownPage === 'overview' ? 'FINANCIAL OPERATIONS' : navigation.find(group => group.items.some(item => item.page === shownPage))?.label.toUpperCase()}</p>
-            <h1>{titles[shownPage]}</h1><p>{summaries[shownPage]}</p></div>
-          {shownPage === 'overview' && isOperator(user) && <a className="button primary" href="#/imports"><Upload size={15} /> Import evidence <ArrowUpRight size={14} /></a>}
-        </div>
+      <main className="content" aria-label={titles[shownPage]} id="main" tabIndex={-1}>
         <div className="page-content" key={shownPage}>{content(shownPage)}</div>
       </main>
     </div>
