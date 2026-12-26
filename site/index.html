@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="style.css">
+<title>Payment reconciliation · Recon Workbench</title>
+</head>
+<body>
+<header><a class="brand" href="./">Recon Workbench</a><nav aria-label="Main"><a href="demo.html">Try demo</a><a href="guide.html">Get started</a><a href="docs.html">Documentation</a><a href="https://github.com/orivstelq/payment-reconciliation-workbench">GitHub</a></nav></header>
+<main>
+<section class="intro">
+<div><p class="overline">SELF-HOSTED FINANCIAL OPERATIONS</p>
+<h1>Payment reconciliation,<br>from ledger to bank.</h1>
+<p>Trace payments through processor reports, payouts and bank deposits. Investigate missing cash, review adjustments and export the evidence behind a close.</p>
+<div class="actions"><a class="button" href="demo.html">Try demo</a><a class="secondary" href="guide.html">Get started</a></div>
+</div>
+<figure><a href="screenshots/settlement-inspector.png"><img width="1440" height="1000" src="screenshots/settlement-inspector.png" alt="Expand the actual settlement inspector showing charges, a refund and the bank allocation"></a>
+<figcaption>Settlement inspector · Synthetic workspace</figcaption></figure>
+</section>
+<section class="steps" aria-label="Reconciliation stages">
+<div><h2>01 &nbsp; Ledger to processor</h2><p>Compare gross activity with journal postings. Check processing fees against the applicable contract.</p></div>
+<div><h2>02 &nbsp; Activity to payout</h2><p>Inspect the signed net of captures, refunds and fees. Require attribution and independent counts.</p></div>
+<div><h2>03 &nbsp; Payout to bank</h2><p>Review deposits, split payments, ambiguous references and missing settlements in the exception queue.</p></div>
+</section>
+<section class="lower"><figure><a href="screenshots/exception-investigation.png"><img loading="lazy" width="1440" height="1000" src="screenshots/exception-investigation.png" alt="Expand an investigation of a missing bank deposit"></a></figure>
+<div><h2>From exception to close</h2><p>Assign findings, document a proposal and obtain independent review. Inspect the signed allocation history and verify a closed snapshot against a separately retained checkpoint.</p>
+<a href="demo.html#exceptions/1">Investigate a missing settlement →</a>
+<h2>Run on your infrastructure</h2><p>Install with Docker Compose and PostgreSQL. Import Stripe, Adyen, bank and ledger CSV files or camt.053.001.08 statements. The workbench never initiates payments.</p><a href="formats.html">Check supported fields →</a></div></section>
+</main></body></html>

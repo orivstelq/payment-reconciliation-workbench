@@ -117,11 +117,23 @@ jobs:
           npm ci --prefix web --no-audit --no-fund
           cd web
           npx playwright install --with-deps chromium
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+      - name: Verify the public recording, documentation and mobile demo
+        run: |
+          uv run scripts/build-site.py "$RUNNER_TEMP/public"
+          python3 -m http.server 18405 --bind 127.0.0.1 --directory "$RUNNER_TEMP/public" > "$RUNNER_TEMP/site.log" 2>&1 &
+          site_pid=$!
+          trap 'kill "$site_pid" 2>/dev/null || true' EXIT
+          curl --fail --retry 4 --retry-delay 1 --retry-connrefused http://127.0.0.1:18405/ -o /dev/null
+          cd web
+          node site-test.mjs http://127.0.0.1:18405/
       - name: Start clean Docker deployment and verify readiness
         run: |
           make configure
           docker compose up --build --wait
           curl --fail http://127.0.0.1:8074/readyz
+      - name: Verify the guided installation example
+        run: docker compose run --rm --no-deps -v "$PWD/site/sample:/sample:ro" app verify --checkpoint 37904d74c68ec9d962e64f2d437e009e07b7d4a54b11d710a5798a8a7a3ff279 /sample/evidence.zip
       - name: Verify browser workflows
         env:
           WORKBENCH_SCREENSHOTS: ${{ runner.temp }}/workbench-screenshots
