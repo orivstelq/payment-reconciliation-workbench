@@ -220,9 +220,17 @@ func listSQL(resource string, opt ListOptions) (string, []any) {
 	if opt.To != nil {
 		filter(date, "<", *opt.To)
 	}
-	// Free text intentionally includes nested values and keys in the response.
+	// Preserve the original searchable keys and nested values. New display labels
+	// must not broaden saved searches for configurations.
 	if opt.Query != "" {
-		where += " AND to_jsonb(v)::text ILIKE '%' || " + bind(opt.Query) + "::text || '%'"
+		document := "to_jsonb(v)"
+		switch resource {
+		case "rules":
+			document = "(to_jsonb(v)-'relationship')"
+		case "fee-schedules", "mapping-profiles":
+			document = "(to_jsonb(v)-'account')"
+		}
+		where += " AND " + document + "::text ILIKE '%' || " + bind(opt.Query) + "::text || '%'"
 	}
 	query := "SELECT to_jsonb(v) FROM (" + views[resource] + ") v" + where + " ORDER BY v.id DESC LIMIT " + bind(opt.Limit)
 	return query, args

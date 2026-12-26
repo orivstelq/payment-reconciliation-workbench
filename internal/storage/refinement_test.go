@@ -46,6 +46,8 @@ func TestPostgresFilteredPages(t *testing.T) {
 	check("events", ListOptions{Query: "' OR true --", Limit: 5})
 	check("settlements", ListOptions{Account: 1, Limit: 5, From: &from, To: &to}, left)
 	check("rules", ListOptions{Relationship: rel.ID, Limit: 5}, 1)
+	check("rules", ListOptions{Query: "Settlement", Limit: 5})
+	check("rules", ListOptions{Query: "window_days", Limit: 5}, 1)
 	check("rules", ListOptions{Relationship: rel.ID + 1, Limit: 5})
 	executeSQL(t, s, "INSERT INTO close_period(relationship_id,date_from,date_to) VALUES(1,$1,$2)", from, to)
 	check("periods", ListOptions{Status: "open", Relationship: 1, Limit: 2}, 1)
