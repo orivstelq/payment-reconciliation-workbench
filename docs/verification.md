@@ -1,5 +1,43 @@
 # Verification
 
+## 1.0 release evidence
+
+The [frozen protocol](acceptance.md) and independent settlement labels were committed in 5629715. The local final code run at c82bcb5 used Go 1.27.5, PostgreSQL 18.7 and native Chromium on Apple Silicon. Run the following against a dedicated disposable database. The two optional integration cases use real worker leases and database writes.
+
+```sh
+WORKBENCH_SCENARIO_TEST=1 WORKBENCH_RECOVERY_TEST=1 go test -count=1 -json ./cmd/... ./internal/... ./migrations/...
+make checks
+make race
+```
+
+- 63 top-level tests and two fuzz targets passed, including 119 named passes when counting subtests and seed cases. Both eight-second fuzz sessions passed with 1,765,626 amount executions and 711,483 bank executions. The exhaustive small signed-subset oracle and real SQL allocation constraints passed.
+- All 36 labeled scenarios were scored. Twelve true positive groups, zero false positives, zero false negatives and 24 correctly unresolved cases give 100% precision and 100% recall on these settlement labels. The negative cases include ambiguous, insufficient, conflicting, out-of-window, cross-account and cross-currency evidence. The score does not estimate performance on arbitrary real exports. Parser, fee, refund, reversal, rollup and close regressions are separate checks.
+- One real browser workflow covers clean bootstrap, role, CSRF and origin denials, configuration, import, matching, approval policy, fee variance, ambiguous proposed legs, a reviewed source correction, late evidence, close and replay. Four application axe scans and the public site checks at 1440 and 390 pixels returned no scoped violations. See [CI for the release](https://github.com/orivstelq/payment-reconciliation-workbench/pull/2/checks) for Compose, Linux packaging and dependency checks.
+- The subprocess test killed the first worker at the commit lock. Recovery after the actual lease took 20.057 seconds and produced one match, two legs and one completion. A cancelled job could not commit. A PostgreSQL custom-format backup restored to a second database passed restricted-role readiness and reproduced the audit head at sequence 47 and the closed snapshot. Reopening and re-closing in a separate test retained the prior ZIP byte for byte.
+- Go module verification, govulncheck, npm audit and redacted Gitleaks scans passed. Package creation checks module checksums and requires dependency notices. Security checks cover this revision and scan date only.
+
+### Native PostgreSQL measurements
+
+Five independent schema runs each on the same M2 host and private socket cluster. Baseline 8cc2eef preceded the continuity merge. Candidate 2a29cad contains the release matching and import paths. Times below are median / nearest-rank p95 in milliseconds. With five trials the latter is the maximum. The rows are independent summaries. The whole scenario includes generation and fixture checks. Import rows include parsing, preview staging and confirmation. Stage times include queue, claim, computation and commit.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| 10,080 captures across three stages | 6040 / 6290 | 6030 / 6180 |
+| Stripe import | 642 / 705 | 714 / 739 |
+| Ledger import | 1247 / 1325 | 1325 / 1388 |
+| Payout controls | 2.98 / 3.28 | 2.96 / 3.19 |
+| Bank import | 2.62 / 2.74 | 3.21 / 3.40 |
+| Ledger to processor | 2322 / 2441 | 2230 / 2322 |
+| Activity to payout | 1560 / 1676 | 1577 / 1630 |
+| Payout to bank | 89 / 95 | 74 / 75 |
+| Separate 10,000-row bank confirmation transaction | 473 / 1127 | 496 / 517 |
+
+Median confirmation throughput fell from 21,148 to 20,179 rows/s. Maximum reported resident set size for the Go command was 207,175,680 bytes before and 208,814,080 after, excluding PostgreSQL. End-to-end differences were small relative to run variation. No general speedup is inferred.
+
+With WORKBENCH_TIMINGS=1, a separate 10,080-capture run measured Stripe and ledger parsing at 24.38 and 41.57 ms, confirmation at 582 and 1148 ms, and three sequential jobs in 3.96 s. Five operations on that fixture gave historical ledger replay 220.65 / 362.62 ms, first 50 open exceptions 1.60 / 2.16 ms and audit verification 0.160 / 0.481 ms. Twenty separate CLI processes verified the small recorded ZIP with an external checkpoint in 6.51 / 7.44 ms including startup. WORKBENCH_LARGE_SCENARIO=1 with WORKBENCH_SCENARIO_TEST=1 changes the scale fixture to 40 days. One run passed in 10.12 seconds with 16,800 captures, 17,080 activity rows, 33,840 ledger postings, 40 payout controls and 42 bank movements.
+
+## Earlier verification records
+
 The first release covers the documented import formats, three reconciliation relationships, independent financial decisions, read-only replay, and close evidence. See the [implementation checklist](checklist.md) and [known limitations](financial.md#known-limitations).
 
 ## Browser workflow

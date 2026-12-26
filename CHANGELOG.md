@@ -1,6 +1,13 @@
 # Changelog
 
-## v0.2.0 candidate
+## v1.0.0
+
+- Show signed exposure per run, transaction capacity, linked lifecycle activity, matching candidates and proposal legs. Filter by account, currency, relationship and UTC range.
+- Require independent review for reference-only bank CSV corrections. Retain originals and apply the correction at the approved audit cutoff.
+- Add per-decision approver policies and optional exact-reference pairs for ledger and bank reconciliation.
+- Check camt.053 continuity, pending reviews and preparer independence at close. Verify decision order in new archives and retain prior snapshots after reopening.
+- Add a guided synthetic first reconciliation, a read-only demo and downloadable native packages with checksums and CycloneDX inventories.
+- Require migration 010 before starting this version. Back up first and read the [upgrade procedure](docs/operations.md).
 
 - Compare an optional Stripe summary with its itemized report before confirmation. Retain hashes, scoped signed totals and canonical import membership.
 - Balance authoritative journal postings after resolving identity conflicts and duplicates. Revalidate proposal scope and exposure when an independent checker acts.

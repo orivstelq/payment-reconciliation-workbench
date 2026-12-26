@@ -35,6 +35,12 @@ If the last administrator needs a new password, run `reconcile recover-admin --u
 
 A run claims a 20-second lease and increments its attempt token. A worker renews the lease periodically while it is active. Computation and financial writes are separate. The financial transaction checks the attempt and lease before writing while leaving the job row available to the heartbeat. Its final status update checks the lease, attempt, running state, and cancellation atomically. Losing ownership rolls back the financial writes and the audit append. A worker that died before commit can be recovered after lease expiry. A worker that died after commit leaves an already succeeded job. A concurrent change to scope evidence or allocations rejects the job and requires a fresh run.
 
+## Version 1.0 safeguards
+
+Apply migrations 007 through 010 in order with the application and worker stopped. Migration 010 adds an exact-reference rule switch and optional designated checkers. Review pending approvals and open bank conflicts before resuming. Reconcile again after an approved correction. Keep all original provider exports under your own retention policy. Check source coverage separately even after a successful close.
+
+Retain each snapshot ID and close hash outside the database. The downloaded manifest is part of the same archive. A hash copied only from the manifest cannot detect wholesale replacement. New snapshots include proposal and approval sequence information. The verifier checks the maker and checker against the ordered chain, source membership, signed match totals and the close commitment. It reads four named regular files directly and enforces compressed and expanded limits. Older snapshots retain their original schema and checks. A verified hash cannot establish the truth of provider input or the identity of a human using a local account.
+
 ## Upgrade from v0.1.0
 
 Take and verify a private backup. Stop the application and workers before migration. Restore the backup into a separate database first. Run the new binary's migrate command under the schema owner, then doctor using the runtime connection. Check existing audit and close evidence against externally retained checkpoints. Test the new source-file and approval boundaries in this separate database. A previously pending proposal outside the supported scope can require rejection and resubmission. Start the upgraded application and worker only after the real migration completes.

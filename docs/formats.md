@@ -75,7 +75,7 @@ The workbench uses a conservative subset of [camt.053 V08 statement fields, sect
 
 **Verified** means the next signed opening equals the previous signed closing. **Mismatch** shows the difference, opening minus previous closing. **Indeterminate** means a safe comparison was unavailable, including when subtraction would overflow signed 64-bit minor units. Equality cannot establish external coverage.
 
-The view reads confirmed imports in one database snapshot and recalculates when evidence arrives. It refuses histories above 5,000 statements per account to avoid inferring continuity from partial results. Imports predating the retained source fields stay indeterminate. Exact file deduplication still applies. No continuity result is written to financial records or closed evidence bundles.
+The view reads confirmed imports in one database snapshot and recalculates when evidence arrives. It refuses histories above 5,000 statements per account to avoid inferring continuity from partial results. Imports predating the retained source fields stay indeterminate. Exact file deduplication still applies. The read-only review writes no decisions. New close bundles include statement source fields. See [close controls](financial.md#close-controls) for blocking discrepancies and unavailable controls.
 
 ## Optional payout summary
 

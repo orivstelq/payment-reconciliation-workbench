@@ -12,4 +12,8 @@
 - [x] Exercise the 10,080-capture fixture across all three relationships in PostgreSQL
 - [x] Review the supported workflows independently and resolve the acceptance findings
 
-Further work includes dedicated provider lifecycle progression, source corrections, historical workspace reconstruction, cross-period restatement, and workloads beyond the verified synthetic fixture. See the [supported financial scope](financial.md#known-limitations).
+- [x] Review reference-only bank CSV corrections with independent approval and cutoff replay
+- [x] Verify policy routing, repeated close snapshots and process termination during commit
+- [x] Inspect the recorded demo at desktop and mobile widths and verify its evidence download
+
+The [acceptance protocol](acceptance.md) defines the release gates. General evidence replacement, full provider progression and cross-period restatement remain outside this release. See the [supported financial scope](financial.md#known-limitations).

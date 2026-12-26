@@ -1,6 +1,6 @@
 # Native installation
 
-The candidate targets macOS on Apple Silicon and Linux on x86-64. It includes the server and worker executable, the built browser application in `web/`, the database migrations embedded in the executable, and the operating guides in `docs/`. The host needs PostgreSQL 18, an IANA time zone database for named import zones, and a supported browser. Node.js and Go are build-time dependencies.
+The native package targets macOS on Apple Silicon and Linux on x86-64. It includes the server and worker executable, the built browser application in `web/`, the database migrations embedded in the executable, and the operating guides in `docs/`. The host needs PostgreSQL 18, an IANA time zone database for named import zones, and a supported browser. Node.js and Go are build-time dependencies.
 
 ## Verify and unpack
 
@@ -59,8 +59,8 @@ From a clean checkout of the release revision, use Go 1.27.5, Python 3.10 or new
 ```sh
 go mod download
 npm ci --prefix web --no-audit --no-fund
-python3 scripts/package-native.py --target darwin/arm64 --output-dir /private/release/darwin
-python3 scripts/package-native.py --target linux/amd64 --output-dir /private/release/linux
+uv run scripts/package-native.py --target darwin/arm64 --output-dir /private/release/darwin
+uv run scripts/package-native.py --target linux/amd64 --output-dir /private/release/linux
 ```
 
 The final archive has normalized file order, ownership, modes and timestamps. To reproduce its digest use the same source revision, target, dependencies and build tool versions. The optional `--allow-dirty` flag marks a working-tree build for local acceptance.
