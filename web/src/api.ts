@@ -6,7 +6,7 @@ export type User = { ID: number; Username: string; Role: Role; CSRF: string };
 export type Session = { Name: string; NeedsSetup: boolean; RequiresSetupToken: boolean; User: User | null };
 export type Listing = { Items: Row[]; More: boolean };
 export type Diagnostic = { Row: number; Code: string; Message: string };
-type StatementBalance = { Statement: number; Status: string; Reason?: string; Currency?: string; Opening?: string; Movement?: string; Closing?: string; Difference?: string };
+export type StatementBalance = { Statement: number; Status: string; Reason?: string; Currency?: string; Opening?: string; Movement?: string; Closing?: string; Difference?: string };
 type ControlTotals = { Count: number; Gross: string; Fee: string; Net: string };
 export type StripeControl = {
   Status: 'verified' | 'mismatch' | 'unverified'; Reason: string; AccountID: number; From: string; To: string;

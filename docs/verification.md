@@ -11,6 +11,16 @@ Playwright ran against PostgreSQL 18.6 and the real HTTP server on macOS. The te
 - [Exception investigation](screenshots/exception-investigation.png)
 - [Mobile transaction inspector](screenshots/transactions-mobile.png)
 
+## Statement continuity
+
+Use a disposable PostgreSQL owner connection for `WORKBENCH_TEST_DATABASE`. The storage test migrates its own schema, confirms synthetic XML in reverse order and checks a signed USD match (−9.00 to −9.00) and mismatch (−8.00 to −11.00). It also checks missing sequence data, a legacy report, exact file deduplication, an ambiguous re-export and repeated reads without financial or audit writes.
+
+```sh
+go test ./internal/ingestion ./internal/storage -run 'Continuity|StatementBalance|CAMTBooked' -count=1 -v
+```
+
+For the browser workflow, run `make build` and use a separate empty database for `DATABASE_URL`. Run `bin/reconcile migrate` and `bin/reconcile serve`, then run `make e2e` in another terminal with Playwright Chromium installed. Set `WORKBENCH_URL` to the server origin when overriding the default. The browser checks an indeterminate first statement, imports its predecessor after close and verifies the 100.00 USD boundary. The following statement shows a −1.00 USD mismatch. It compares the downloaded ZIP byte for byte with the original verified archive.
+
 ## Generated PostgreSQL scenario
 
 The generated scenario ran on the Ubuntu GitHub Actions runner using PostgreSQL 18.6 and Go 1.27.5. The USD data contains 10,080 charges, 168 partial refunds, 24 payout controls, and 26 bank movements, including split deposits. The workflow imports four source files and runs the ledger-to-activity, activity-to-payout, and payout-to-bank stages through the worker. It compares the signed payout units, missing ledger records, missing deposits, and fee variances against the generator's source totals. Run the same case with an isolated PostgreSQL owner connection.

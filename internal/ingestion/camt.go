@@ -63,7 +63,7 @@ type camtEntry struct {
 	EndToEnd string     `xml:"NtryDtls>TxDtls>Refs>EndToEndId"`
 }
 
-func parseXML(reader io.Reader, profile Profile, accept func(domain.Evidence, error) error, report func(StatementBalance)) error {
+func parseXML(reader io.Reader, profile Profile, accept func(domain.Evidence, error) error, report func(StatementBalance, StatementSource)) error {
 	if profile.AccountRef == "" {
 		return errors.New("camt.053 requires a configured account identifier")
 	}
@@ -100,6 +100,42 @@ func parseXML(reader io.Reader, profile Profile, accept func(domain.Evidence, er
 				}
 				control = camtControl{partial: page, seen: make(map[string]bool)}
 			}
+			var field *string
+			switch current {
+			case statementPath:
+				switch v.Name.Local {
+				case "Id":
+					field = &control.source.ID
+				case "ElctrncSeqNb":
+					field = &control.source.Electronic
+				case "LglSeqNb":
+					field = &control.source.Legal
+				case "FrToDt":
+					if control.periodSeen {
+						control.source.Issue = "Repeated reporting period."
+					}
+					control.periodSeen = true
+				case "CpyDplctInd":
+					control.source.Issue = "Statement marked as a copy or duplicate."
+				}
+			case statementPath + "/FrToDt":
+				switch v.Name.Local {
+				case "FrDtTm":
+					field = &control.source.From
+				case "ToDtTm":
+					field = &control.source.To
+				}
+			case statementPath + "/Acct":
+				if v.Name.Local == "Ccy" {
+					field = &control.source.AccountCurrency
+				}
+			}
+			if field != nil {
+				if err := control.source.read(decoder, v, field); err != nil {
+					return errors.New("invalid camt.053 statement metadata")
+				}
+				continue
+			}
 			if (current == "Document/BkToCstmrStmt/GrpHdr" && v.Name.Local == "MsgPgntn") ||
 				(current == statementPath && v.Name.Local == "StmtPgntn") {
 				var pagination struct {
@@ -127,6 +163,9 @@ func parseXML(reader io.Reader, profile Profile, accept func(domain.Evidence, er
 				continue
 			}
 			if current == "Document/BkToCstmrStmt/Stmt/Acct/Id" && (v.Name.Local == "IBAN" || v.Name.Local == "Othr") {
+				if account != "" {
+					control.source.Issue = "Repeated statement account identifier."
+				}
 				if v.Name.Local == "IBAN" {
 					if err := decoder.DecodeElement(&account, &v); err != nil {
 						return errors.New("invalid statement account")
@@ -152,6 +191,7 @@ func parseXML(reader io.Reader, profile Profile, accept func(domain.Evidence, er
 				}
 				item, err := camtEvidence(entry)
 				control.observe(item, err)
+				control.source.checkBooking(entry.Booking)
 				if err := accept(item, err); err != nil {
 					return err
 				}
@@ -163,7 +203,7 @@ func parseXML(reader io.Reader, profile Profile, accept func(domain.Evidence, er
 				if strings.TrimSpace(account) != profile.AccountRef {
 					return errors.New("statement account does not match configured account")
 				}
-				report(control.finish(statement))
+				report(control.finish(statement), control.sourceInfo(statement))
 			}
 			path = path[:len(path)-1]
 		}
