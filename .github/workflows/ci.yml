@@ -46,7 +46,7 @@ jobs:
       - run: make checks
       - run: make race
       - name: Verify three-stage reconciliation against generated source controls
-        if: inputs.scale_fixture
+        if: inputs.scale_fixture || github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         env:
           WORKBENCH_SCENARIO_TEST: '1'
         run: go test ./internal/storage -run '^TestPostgresGeneratedThreeStageReconciliation$' -count=1 -timeout=4m -v

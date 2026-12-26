@@ -1,0 +1,4 @@
+balance_transaction_id,source_id,charge_id,reporting_category,currency,gross,fee,net,created_utc,available_on_utc,automatic_payout_id
+txn_oc_1,ch_oc_1,,charge,USD,100.00,3.20,96.80,2026-01-04,2026-01-06,po_oc_1
+txn_oc_refund,re_oc_1,ch_oc_1,refund,USD,-25.00,0.00,-25.00,2026-01-05,2026-01-06,po_oc_1
+txn_oc_2,ch_oc_2,,charge,USD,200.00,6.10,193.90,2026-01-16,2026-01-20,po_oc_2

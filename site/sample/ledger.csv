@@ -1,0 +1,7 @@
+journal_id,posting_id,account,timestamp,external_reference,amount,currency,side
+j_oc_1,posting_oc_1,receivables,2026-01-04,ch_oc_1,100.00,USD,debit
+j_oc_1,offset_oc_1,sales,2026-01-04,,100.00,USD,credit
+j_oc_refund,posting_oc_refund,receivables,2026-01-05,re_oc_1,25.00,USD,credit
+j_oc_refund,offset_oc_refund,returns,2026-01-05,,25.00,USD,debit
+j_oc_2,posting_oc_2,receivables,2026-01-16,ch_oc_2,200.00,USD,debit
+j_oc_2,offset_oc_2,sales,2026-01-16,,200.00,USD,credit
