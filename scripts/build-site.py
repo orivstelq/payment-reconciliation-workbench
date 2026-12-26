@@ -23,7 +23,7 @@ for path in (root / "docs/screenshots").glob("*.png"):
 shutil.copyfile(root / "docs/openapi.yaml", out / "openapi.yaml")
 head = (out / "index.html").read_text().split("<main>")[0]
 guides = ["docs", "guide", "formats", "financial", "report-controls", "operations", "design", "legacy-journals",
-          "verification", "checklist", "native-install", "acceptance", "gap-analysis"]
+          "verification", "native-install", "acceptance", "gap-analysis"]
 for name in guides:
     text = (root / "docs" / (name + ".md")).read_text()
     html = markdown.markdown(text, extensions=["fenced_code", "tables", "toc"])

@@ -1,21 +1,23 @@
 # Changelog
 
+## v1.0.1
+
+- Simplify setup, sign-in, overview and inspectors. Keep amounts readable and preserve keyboard focus and intentional table scrolling at narrow widths.
+- Assign investigations by username and propose signed manual matches using evidence, decimal amounts, remaining capacity and live totals.
+- Filter lists on typed PostgreSQL columns. Keep descending keyset order and remove page-only sorting.
+- Read readiness from one database snapshot. Clarify when statement discrepancies block close. Recheck stored journal amounts before posting.
+- Share the currency precision table, report unsupported codes, enforce CSV size limits through the final flush and handle malformed client addresses and username throttling.
+- Keep the v1.0.0 database schema and acceptance criteria. See the [upgrade procedure](docs/operations.md#upgrade) and [regression results](docs/verification.md).
+
 ## v1.0.0
 
-- Show signed exposure per run, transaction capacity, linked lifecycle activity, matching candidates and proposal legs. Filter by account, currency, relationship and UTC range.
-- Require independent review for reference-only bank CSV corrections. Retain originals and apply the correction at the approved audit cutoff.
-- Add per-decision approver policies and optional exact-reference pairs for ledger and bank reconciliation.
-- Check camt.053 continuity, pending reviews and preparer independence at close. Verify decision order in new archives and retain prior snapshots after reopening.
-- Add a guided synthetic first reconciliation, a read-only demo and downloadable native packages with checksums and CycloneDX inventories.
-- Require migration 010 before starting this version. Back up first and read the [upgrade procedure](docs/operations.md).
-
-- Compare an optional Stripe summary with its itemized report before confirmation. Retain hashes, scoped signed totals and canonical import membership.
-- Balance authoritative journal postings after resolving identity conflicts and duplicates. Revalidate proposal scope and exposure when an independent checker acts.
-- Protect closed-period evidence across relationships that share allocation capacity. Preserve prior snapshots while including related re-exports and report controls in new snapshots.
-- Inspect source rows from the exception queue, filter by relationship and currency, and return to the same working position with the keyboard.
-- Fence concurrent password resets, stream audit verification and bound concurrent investigations. See the migration notes in docs/operations.md before upgrading.
-- Identify previously accepted unbalanced journal groups on upgrade and block affected new closes. See the [historical journal preflight](docs/legacy-journals.md).
-- Package the compiled web application and server together for native self-hosting.
+- Show signed run exposure, remaining capacity, linked activity, candidate evidence and proposal legs. Support scoped filters and keyboard investigation.
+- Compare optional Stripe summary controls and retain hashes, scoped totals and import membership. Balance journal groups after deduplication and flag historical imbalances.
+- Require independent review for bank CSV reference corrections, preserve originals and apply approved changes at their audit cutoff. Revalidate proposal scope and exposure.
+- Add approval policies by decision type and optional exact-reference rules. Protect closed evidence across relationships sharing capacity.
+- Check camt.053 continuity, pending reviews and preparer independence. Include re-exports and report controls, verify decision order and preserve snapshots through reopening.
+- Fence concurrent password resets, stream audit verification and bound concurrent investigations. Require migrations through 010.
+- Publish the guided synthetic exercise, recorded demo and native distributions with browser assets, checksums and CycloneDX inventories.
 
 ## v0.1.0
 

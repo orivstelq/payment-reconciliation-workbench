@@ -7,7 +7,7 @@ Use a fresh, disposable workspace for this exercise. Reports are retained as fin
 Install Git, Make, OpenSSL and Docker Engine with Compose v2. Use a new directory with port 8074 free. On a Mac, use Docker Desktop only if approved. [Native installation](native-install.md) uses PostgreSQL 18 directly.
 
 ```sh
-git clone --branch v1.0.0 https://github.com/orivstelq/payment-reconciliation-workbench.git
+git clone --branch v1.0.1 https://github.com/orivstelq/payment-reconciliation-workbench.git
 cd payment-reconciliation-workbench
 make configure
 docker compose up --build --wait
@@ -42,6 +42,14 @@ Use the four files under `site/sample/` in the checkout. Choose the source, prev
 In Reconciliation runs, start one run for each relationship in order. Use 2026-01-01 through 2026-02-01 exclusive, UTC. Wait for each to succeed. In Settlements, inspect po_oc_1. A 100.00 USD capture less 3.20 in fees and a 25.00 refund explains the 71.80 deposit. The second payout of 193.90 has no bank movement. Inspect Missing in bank, add a note and propose an adjustment only for a documented reason. The checker can approve or reject. A reversal requires another proposal and check. No journal is posted to an external system.
 
 Under Close management, create the payout-to-bank period from 2026-01-01 until 2026-01-15 exclusive. Prepare it, check readiness and have the independent approver close it. Save the evidence ZIP and retain the audit checkpoint separately. The first statement has no predecessor. Its booked balance check alone cannot establish completeness.
+
+## Investigate and propose a match
+
+Use **Add note or assign** to keep the current owner, select an active operator or administrator, or unassign the finding. Enter a note for every change.
+
+For an open finding with eligible counterpart evidence, choose **Propose manual match**. The original source is the first leg. Search by reference, source identifier or account. Each choice belongs to the same relationship and currency. Its side comes from the source. Enter signed decimal amounts within the displayed capacity. Add a leg for each additional source. Review the difference and document the reason before submitting. An independent approver must check the evidence. A zero difference alone cannot identify the right deposit.
+
+[Inspect the allocation editor](screenshots/manual-allocation.png) · [Review the synthetic proposal](../site/demo.html#approvals/3)
 
 ## Verify the sample
 

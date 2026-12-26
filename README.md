@@ -12,10 +12,12 @@ Supply an itemized Stripe payout CSV and its optional summary to compare transac
 
 ## Run locally
 
+**Existing database** — [Back up and verify the upgrade path](docs/operations.md#upgrade) before changing versions. v1.0.1 adds no database migration.
+
 Install Git, Make, OpenSSL and Docker with Compose v2. Use an empty workspace for the sample exercise.
 
 ```sh
-git clone --branch v1.0.0 https://github.com/orivstelq/payment-reconciliation-workbench.git
+git clone --branch v1.0.1 https://github.com/orivstelq/payment-reconciliation-workbench.git
 cd payment-reconciliation-workbench
 make configure
 docker compose up --build --wait
@@ -55,10 +57,8 @@ The generator supports up to 20,000 captures per currency so each fixture fits w
 - [API reference](docs/openapi.yaml)
 - [Verification and benchmark results](docs/verification.md)
 - [Contributing](CONTRIBUTING.md)
-- [Acceptance checklist](docs/checklist.md)
+- [Financial acceptance protocol](docs/acceptance.md)
 
 See [known limitations](docs/financial.md#known-limitations) before using the workbench with real financial evidence.
 
 License [Apache 2.0](LICENSE).
-
-Before upgrading an existing database, run the [historical journal preflight](docs/legacy-journals.md). Migration 009 preserves historical snapshots and blocks new closes that include an affected posting.
