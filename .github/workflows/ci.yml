@@ -50,6 +50,10 @@ jobs:
         env:
           WORKBENCH_SCENARIO_TEST: '1'
         run: go test ./internal/storage -run '^TestPostgresGeneratedThreeStageReconciliation$' -count=1 -timeout=4m -v
+      - name: Terminate and reclaim a worker before commit
+        env:
+          WORKBENCH_RECOVERY_TEST: '1'
+        run: go test ./internal/storage -run '^TestPostgresWorkerTermination$' -count=1 -timeout=1m -v
       - name: Fuzz amount and bank parsing
         run: |
           go test ./internal/money -run '^$' -fuzz '^FuzzParse$' -fuzztime 8s

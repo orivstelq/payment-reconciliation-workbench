@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -148,6 +149,25 @@ func snapshot(ctx context.Context, q Queryer, input RunInput, rel domain.Relatio
 	expand := reconciliation.SearchWindow(rule)
 	from := input.From.UTC().Truncate(24 * time.Hour).Add(-expand)
 	to := input.To.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour).Add(24*time.Hour + expand)
+	// A quarantined export cannot silently leave the earlier remittance
+	// eligible for automatic settlement. Refuse the affected search at its cutoff.
+	if rel.Kind == domain.PayoutBank {
+		var conflict bool
+		err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM exception x JOIN evidence b ON b.id=x.evidence_id
+ JOIN evidence e ON e.account_id=b.account_id AND e.source_namespace=b.source_namespace AND e.source_id=b.source_id
+ WHERE x.kind='conflicting_source_record' AND b.account_id=$1 AND e.currency=$2 AND NOT e.quarantined
+ AND e.effective>=$3 AND e.effective<$4 AND b.audit_seq<=$5 AND e.audit_seq<=$5
+ AND NOT EXISTS(SELECT 1 FROM approval a JOIN proposal p ON p.id=a.proposal_id WHERE p.exception_id=x.id
+ AND a.approved AND a.audit_seq<=$5 AND (p.kind='bank_reference' OR (p.kind='journal' AND EXISTS(
+ SELECT 1 FROM journal j WHERE j.proposal_id=p.id AND NOT EXISTS(SELECT 1 FROM journal v WHERE v.reversal_of=j.id AND v.audit_seq<=$5))))))`,
+			rel.RightID, rel.Currency, from, to, input.Cutoff).Scan(&conflict)
+		if err != nil {
+			return nil, err
+		}
+		if conflict {
+			return nil, fmt.Errorf("%w: unresolved bank export conflict", domain.ErrConflict)
+		}
+	}
 	rows, err := q.Query(ctx, `WITH windowed AS MATERIALIZED (
 	  SELECT id,account_id,payout FROM evidence e
   WHERE e.account_id IN($1,$2) AND e.currency=$3 AND e.audit_seq<=$4
@@ -269,6 +289,9 @@ func (s *Store) Work(ctx context.Context, log *slog.Logger) {
 		message := "Reconciliation could not complete"
 		if errors.Is(err, domain.ErrConflict) {
 			message = "Evidence, allocation or close state changed after this run was queued. Start a new run."
+		}
+		if errors.Is(err, domain.ErrConflict) && strings.Contains(err.Error(), "unresolved bank export conflict") {
+			message = "Review the conflicting bank export before running this period."
 		}
 		if errors.Is(err, domain.ErrInvalid) {
 			message = "Input exceeds the run scope or the computation limit. Use a smaller date range."

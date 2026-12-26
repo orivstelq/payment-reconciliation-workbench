@@ -404,6 +404,16 @@ func ClosePeriod(ctx context.Context, tx pgx.Tx, actor, id int64) (PeriodCheck, 
 	if check.State != "prepared" || len(check.Blockers) > 0 {
 		return check, fmt.Errorf("%w: %s", domain.ErrConflict, strings.Join(check.Blockers, ". "))
 	}
+	// Recheck the maker identity even after role changes between prepare and close.
+	var independent bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app_user WHERE id=$1 AND role='approver' AND active)
+ AND coalesce((SELECT actor<>$1 FROM audit_event WHERE action='period.prepared'
+ AND (convert_from(payload,'UTF8')::jsonb->>'period')::bigint=$2 ORDER BY seq DESC LIMIT 1),false)`, actor, id).Scan(&independent); err != nil {
+		return check, err
+	}
+	if !independent {
+		return check, domain.ErrForbidden
+	}
 	head, err := Head(ctx, tx)
 	if err != nil {
 		return check, err
