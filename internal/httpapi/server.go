@@ -505,10 +505,24 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, u auth.User) {
 	q := r.URL.Query()
 	opt := storage.ListOptions{Limit: 50, Query: q.Get("q"), Status: q.Get("status"), Currency: q.Get("currency")}
 	for key := range q {
-		if key != "q" && key != "status" && key != "currency" && key != "after" && key != "account" && key != "relationship" && key != "limit" {
+		if key != "q" && key != "status" && key != "currency" && key != "after" && key != "account" && key != "relationship" && key != "limit" && key != "from" && key != "to" {
 			s.report(w, domain.ErrInvalid)
 			return
 		}
+	}
+	for key, target := range map[string]**time.Time{"from": &opt.From, "to": &opt.To} {
+		if raw := q.Get(key); raw != "" {
+			d, err := time.Parse(time.DateOnly, raw)
+			if err != nil || (resource != "events" && resource != "settlements" && resource != "runs") {
+				s.report(w, domain.ErrInvalid)
+				return
+			}
+			*target = &d
+		}
+	}
+	if opt.From != nil && opt.To != nil && !opt.From.Before(*opt.To) {
+		s.report(w, domain.ErrInvalid)
+		return
 	}
 	if len(opt.Query) > 100 || len(opt.Status) > 24 {
 		s.report(w, domain.ErrInvalid)
@@ -821,6 +835,8 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, u auth.User) {
   'matches',(SELECT count(*) FROM match_group g WHERE g.relationship_id=r.id AND NOT EXISTS(SELECT 1 FROM match_reversal v WHERE v.match_id=g.id)),
   'verified_units',(SELECT coalesce(sum(a.units),0)::text FROM allocation a WHERE a.relationship_id=r.id AND a.side='right'
     AND NOT EXISTS(SELECT 1 FROM match_reversal v WHERE v.match_id=a.match_id)),
+  'period',(SELECT state FROM close_period WHERE relationship_id=r.id ORDER BY date_to DESC LIMIT 1),
+  'latest',(SELECT jsonb_build_object('run',j.id,'start',j.date_from,'end',j.date_to,'balances',j.result->'balances') FROM job j WHERE j.relationship_id=r.id AND j.state='succeeded' ORDER BY id DESC LIMIT 1),
   'last_run',(SELECT j.created_at FROM job j WHERE j.relationship_id=r.id AND j.state='succeeded' ORDER BY id DESC LIMIT 1))
   FROM relationship r ORDER BY id LIMIT 100`)
 	if err != nil {

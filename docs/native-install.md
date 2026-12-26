@@ -8,14 +8,14 @@ Obtain the archive and its SHA-256 through your release channel. Check the diges
 
 ```sh
 umask 077
-archive=reconcile-v0.2.0-darwin-arm64.tar.gz
+archive=reconcile-v1.0.0-darwin-arm64.tar.gz
 shasum -a 256 -c "$archive.sha256"
 tar -xzf "$archive"
 cd "${archive%.tar.gz}"
 ./reconcile version
 ```
 
-Use the matching Linux archive on a Linux host. The version command prints `0.2.0`. Keep the whole extracted directory together. Set `RECONCILE_ASSETS` to its absolute `web` directory whenever starting the application.
+Use the matching Linux archive on a Linux host. The version command prints `1.0.0`. Keep the whole extracted directory together. Set `RECONCILE_ASSETS` to its absolute `web` directory whenever starting the application.
 
 ## Provision a dedicated database
 

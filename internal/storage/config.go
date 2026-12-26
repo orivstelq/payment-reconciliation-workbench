@@ -119,6 +119,7 @@ func Configure(ctx context.Context, tx pgx.Tx, actor int64, kind string, in Conf
 }
 
 type ListOptions struct {
+	From, To                     *time.Time
 	After, Account, Relationship int64
 	Query, Status, Currency      string
 	Limit                        int
@@ -142,12 +143,12 @@ var views = map[string]string{
   (SELECT count(*) FROM evidence i WHERE i.account_id=e.account_id AND i.payout=e.payout AND i.currency=e.currency AND i.category NOT LIKE 'payout_%') item_count,
   (SELECT sum(i.net)::text FROM evidence i WHERE i.account_id=e.account_id AND i.payout=e.payout AND i.currency=e.currency AND i.category NOT LIKE 'payout_%' AND NOT i.quarantined) item_total
   FROM evidence e JOIN account a ON a.id=e.account_id WHERE e.category='payout_initiated'`,
-	"runs": `SELECT j.id,j.relationship_id,r.label relationship,j.rule_id,j.state status,j.attempt,j.progress,j.created_at,j.lease_until,j.error,j.cutoff,j.date_from,j.date_to,j.result FROM job j JOIN relationship r ON r.id=j.relationship_id`,
+	"runs": `SELECT j.id,j.relationship_id,r.currency,r.label relationship,j.rule_id,j.state status,j.attempt,j.progress,j.created_at,j.lease_until,j.error,j.cutoff,j.date_from,j.date_to,j.result FROM job j JOIN relationship r ON r.id=j.relationship_id`,
 	"matches": `SELECT g.id,g.relationship_id,r.label relationship,r.currency,g.job_id,g.audit_seq,g.trace,
   CASE WHEN mr.match_id IS NULL THEN 'active' ELSE 'reversed' END status
   FROM match_group g JOIN relationship r ON r.id=g.relationship_id LEFT JOIN match_reversal mr ON mr.match_id=g.id`,
 	"exceptions": `SELECT x.id,x.relationship_id,x.evidence_id,x.import_id,x.kind,x.severity,x.status,x.owner_id,u.username owner,
-  e.currency,e.net::text units,e.source_id,e.category,x.detail,x.created_at,x.updated_at
+  e.currency,CASE WHEN x.kind='fee_variance' THEN ((x.detail->>'LeftAmount')::numeric-(x.detail->>'RightAmount')::numeric)::text ELSE e.net::text END units,e.source_id,e.category,x.detail,x.created_at,x.updated_at
   FROM exception x LEFT JOIN evidence e ON e.id=x.evidence_id LEFT JOIN app_user u ON u.id=x.owner_id`,
 	"approvals": `SELECT p.id,p.kind,p.maker,u.username maker_name,p.exception_id,p.relationship_id,p.rationale,p.details,p.audit_seq,a.checker,(SELECT username FROM app_user WHERE id=a.checker) checker_name,
  (SELECT checker FROM approval_policy WHERE kind=p.kind ORDER BY id DESC LIMIT 1) required_checker,
@@ -172,7 +173,9 @@ func (s *Store) List(ctx context.Context, resource string, opt ListOptions) ([]j
  AND ($4::text='' OR to_jsonb(v)->>'currency'=$4)
  AND ($5::bigint=0 OR (to_jsonb(v)->>'account_id')::bigint=$5)
  AND ($6::bigint=0 OR (to_jsonb(v)->>'relationship_id')::bigint=$6)
- ORDER BY v.id DESC LIMIT $7`, opt.After, opt.Query, opt.Status, opt.Currency, opt.Account, opt.Relationship, opt.Limit)
+ AND ($8::timestamptz IS NULL OR coalesce((to_jsonb(v)->>'effective')::timestamptz,(to_jsonb(v)->>'date_from')::timestamptz)>=$8)
+ AND ($9::timestamptz IS NULL OR coalesce((to_jsonb(v)->>'effective')::timestamptz,(to_jsonb(v)->>'date_from')::timestamptz)<$9)
+ ORDER BY v.id DESC LIMIT $7`, opt.After, opt.Query, opt.Status, opt.Currency, opt.Account, opt.Relationship, opt.Limit, opt.From, opt.To)
 }
 
 func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.RawMessage, error) {
@@ -182,11 +185,26 @@ func (s *Store) Detail(ctx context.Context, resource string, id int64) (json.Raw
 	}
 	extra := "'{}'::jsonb"
 	switch resource {
+	case "approvals":
+		extra = `jsonb_build_object('source',(SELECT jsonb_build_object('source_id',e.source_id,'batch',e.import_id,'reference',e.reference,'units',e.net::text,'currency',e.currency)
+ FROM exception x JOIN evidence e ON e.id=x.evidence_id WHERE x.id=v.exception_id),
+ 'revision',(SELECT to_jsonb(b) FROM bank_revision b WHERE b.exception_id=v.exception_id))`
 	case "events":
-		extra = `jsonb_build_object('related_events',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
+		extra = `jsonb_build_object('revision',(SELECT to_jsonb(c) FROM reference_correction c WHERE c.evidence_id=v.id),
+ 'capacity',(SELECT jsonb_agg(c) FROM (
+ SELECT r.id,r.label, coalesce(a.used,0)::text allocated,
+ CASE WHEN v.quarantined THEN NULL ELSE coalesce(u.units,0)::text END remaining
+ FROM relationship r LEFT JOIN LATERAL (SELECT sum(l.units) used FROM allocation l JOIN relationship m ON m.id=l.relationship_id
+ WHERE m.kind=r.kind AND l.evidence_id=v.id AND NOT EXISTS(SELECT 1 FROM match_reversal rev WHERE rev.match_id=l.match_id)) a ON true
+ LEFT JOIN LATERAL (SELECT units FROM close_unallocated(r.id,v.effective,v.effective+interval '1 microsecond') WHERE evidence_id=v.id) u ON true
+ WHERE v.account_id IN (r.left_id,r.right_id) AND r.currency=v.currency AND (a.used IS NOT NULL OR u.units IS NOT NULL)
+ ORDER BY r.id) c),
+ 'history',(SELECT jsonb_agg(h) FROM (SELECT m.id,m.audit_seq,a.side,a.units::text,rev.audit_seq reversed_at,m.trace->>'Pass' method
+ FROM allocation a JOIN match_group m ON m.id=a.match_id LEFT JOIN match_reversal rev ON rev.match_id=m.id WHERE a.evidence_id=v.id ORDER BY m.id DESC LIMIT 100) h),
+ 'related_events',(SELECT coalesce(jsonb_agg(x),'[]') FROM (
     SELECT e.id,e.category,e.source_id,e.reference,e.effective,e.net::text units
     FROM evidence e WHERE e.id<>v.id AND e.account_id=v.account_id AND e.currency=v.currency AND
-    ((v.source_id<>'' AND e.related=v.source_id) OR (v.reference<>'' AND e.related=v.reference) OR
+    ((v.payout<>'' AND e.payout=v.payout AND (v.category LIKE 'payout_%' OR e.category LIKE 'payout_%')) OR (v.source_id<>'' AND e.related=v.source_id) OR (v.reference<>'' AND e.related=v.reference) OR
     (v.related<>'' AND (e.reference=v.related OR e.source_id=v.related)))
     ORDER BY e.effective,e.id LIMIT 100) x))`
 	case "settlements":

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Payment Reconciliation Workbench
-  version: 0.2.0
+  version: 1.0.0
   description: >
     Same-origin local API. Amounts in minor units are JSON strings.
     Settings writes require administrators. Financial makers require an

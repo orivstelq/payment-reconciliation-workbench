@@ -42,6 +42,13 @@ type Approval struct {
 	AuditSeq   int64
 }
 
+type ApprovalPolicy struct {
+	ID       int64
+	Kind     string
+	Checker  pgtype.Int8
+	AuditSeq int64
+}
+
 type AuditCursor struct {
 	Singleton bool
 	Seq       int64
@@ -56,6 +63,18 @@ type AuditEvent struct {
 	Payload    []byte
 	Previous   []byte
 	Hash       []byte
+}
+
+type BankRevision struct {
+	ExceptionID       int64
+	OriginalID        int64
+	ReplacementID     int64
+	OriginalReference string
+	NewReference      string
+	Effective         pgtype.Timestamptz
+	AccountID         int64
+	Currency          string
+	Units             string
 }
 
 type ClosePeriod struct {
@@ -255,6 +274,14 @@ type Proposal struct {
 	Details        []byte
 }
 
+type ReferenceCorrection struct {
+	ProposalID    int64
+	AuditSeq      int64
+	EvidenceID    int64
+	ReplacementID pgtype.Int8
+	Reference     string
+}
+
 type Relationship struct {
 	ID       int64
 	EntityID int64
@@ -275,6 +302,7 @@ type Rule struct {
 	CreatedAt      pgtype.Timestamptz
 	BusinessDays   bool
 	Holidays       []string
+	ExactOnly      bool
 }
 
 type RunFinding struct {
